@@ -15,4 +15,5 @@ void panic(const char *fmt, ...)
     va_end(args);
     kprintf("\n[PANIC] system halted\n");
     arch_halt();
+    __builtin_unreachable();
 }

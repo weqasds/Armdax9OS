@@ -5,7 +5,7 @@
 
 struct spin_lock {
     volatile u64 spin_slock;
-} ALIGN(8);
+};
 
 void spin_lock_init(struct spin_lock *lock);
 void spin_lock_acquire(struct spin_lock *lock);
