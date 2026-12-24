@@ -56,7 +56,7 @@ ArmDax9OS 是一个面向树莓派 3B（BCM2837 / Cortex-A53，AArch64）的**�
 
 所有用户任务通过 `SYS_IPC_SEND/RECV` 使用同一个 32 字消息格式完成通信。客户端没有控制台设备能力，直接调用 `SYS_CONSOLE_WRITE` 必须返回 `KERR_PERM`；控制台输出全部经过 console 服务的 endpoint。init 在所有任务完成后发送 QUIT 请求、等待各服务退出，再撤销自身全部能力并退出；内核心跳最终显示 `reaped=8`（7 个子线程 + init）与 `kobjects=4`（3 个 endpoint + 1 个 console 对象）。
 
-更完整的设计说明见 [docs/microkernel.md](docs/microkernel.md)。
+完整的内核阅读文档见 [docs/README.md](docs/README.md)（含架构、启动/MMU、中断调度、线程生命周期、能力 IPC、用户态服务与构建调试），精简设计说明见 [docs/microkernel.md](docs/microkernel.md)。
 
 ## 目录结构
 
