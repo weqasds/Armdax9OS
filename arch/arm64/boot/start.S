@@ -29,13 +29,18 @@ ASM_FUNC_BEGIN(_start)
     cmp x19, #PLAT_CPU_NUM
     b.hs .Lpark
 
+    /* switch_to_el1 does not touch the stack and preserves x19/x20/x30. */
+    bl switch_to_el1
+
+    /*
+     * EL1 has its own banked SP_EL1; the stack installed before an EL3/EL2
+     * eret is not visible once PSTATE.SP selects SP_EL1.
+     */
     ldr x1, =cpu_stacks
     mov x2, #KERNEL_STACK_BYTES
     add x3, x19, #1
     madd x1, x3, x2, x1
     mov sp, x1
-
-    bl switch_to_el1
 
     ldr x0, =exception_vectors
     msr vbar_el1, x0
