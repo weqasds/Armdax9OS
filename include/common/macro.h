@@ -14,14 +14,13 @@
 #define ROUND_UP(x, n) (((x) + (n) - 1) & ~((typeof(x))(n) - 1))
 #define ROUND_DOWN(x, n) ((x) & ~((typeof(x))(n) - 1))
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
-#define IS_ALIGNED(x, a) (((x) & ((typeof(x))(a) - 1)) == 0)
+#define IS_ALIGNED(x, a) ((((uintptr_t)(x)) & ((uintptr_t)(a) - 1)) == 0)
 #define BIT(x) (1ULL << (x))
 
 #define MIN(x, y) ((x) < (y) ? (x) : (y))
 #define MAX(x, y) ((x) > (y) ? (x) : (y))
 #define CLAMP(x, lo, hi) MIN(MAX((x), (lo)), (hi))
 
-#define offsetof(type, member) __builtin_offsetof(type, member)
 #define container_of(ptr, type, member) \
     ((type *)((char *)(ptr) - offsetof(type, member)))
 
