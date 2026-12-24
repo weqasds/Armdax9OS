@@ -7,8 +7,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     cmake \
     device-tree-compiler \
-    gcc-arm-none-eabi \
-    binutils-arm-none-eabi \
+    gcc-aarch64-linux-gnu \
+    binutils-aarch64-linux-gnu \
     gdb-multiarch \
     git \
     ninja-build \

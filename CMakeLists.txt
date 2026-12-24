@@ -55,6 +55,7 @@ target_compile_options(kernel8 PRIVATE $<$<COMPILE_LANGUAGE:C>:-std=gnu11>)
 target_link_options(kernel8 PRIVATE
     -nostdlib
     -nostartfiles
+    -no-pie
     -Wl,-T,${LINKER_SCRIPT}
     -Wl,--gc-sections
     -Wl,-Map,${CMAKE_BINARY_DIR}/kernel8.map
@@ -62,7 +63,7 @@ target_link_options(kernel8 PRIVATE
 )
 target_link_libraries(kernel8 PRIVATE gcc)
 
-find_program(ARM_OBJCOPY arm-none-eabi-objcopy REQUIRED)
+find_program(ARM_OBJCOPY aarch64-linux-gnu-objcopy REQUIRED)
 set(KERNEL_IMAGE "${CMAKE_BINARY_DIR}/kernel8.img")
 add_custom_command(
     OUTPUT "${KERNEL_IMAGE}"
