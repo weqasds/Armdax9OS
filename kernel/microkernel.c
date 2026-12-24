@@ -6,40 +6,42 @@
 #include <kernel/object.h>
 #include <kernel/thread.h>
 
+#define USER_TASK_COUNT 5
+
 extern const u8 user_image_start[];
 extern const u8 user_image_end[];
 
 void microkernel_start(void)
 {
-    struct endpoint *endpoint;
-    struct aspace *aspace_a = NULL;
-    struct aspace *aspace_b = NULL;
-    struct thread *pinger;
-    struct thread *ponger;
+    struct endpoint *endpoint_a;
+    struct endpoint *endpoint_b;
+    struct aspace *spaces[USER_TASK_COUNT] = { NULL };
+    struct thread *threads[USER_TASK_COUNT] = { NULL };
     size_t image_size = (size_t)(user_image_end - user_image_start);
 
-    scheduler_init();
-    endpoint = endpoint_create();
-    BUG_ON(endpoint == NULL);
+    endpoint_a = endpoint_create();
+    endpoint_b = endpoint_create();
+    BUG_ON(endpoint_a == NULL || endpoint_b == NULL);
 
-    if (aspace_create_user(&aspace_a, user_image_start, image_size) != 0 ||
-        aspace_create_user(&aspace_b, user_image_start, image_size) != 0) {
-        panic("failed to create user address spaces");
+    for (unsigned int i = 0; i < USER_TASK_COUNT; i++) {
+        if (aspace_create_user(&spaces[i], user_image_start, image_size) != 0) {
+            panic("failed to create user address space %u", i);
+        }
+        threads[i] = thread_create_user(USER_IMAGE_BASE, (u64)i + 1, spaces[i]);
+        BUG_ON(threads[i] == NULL);
     }
 
-    pinger = thread_create_user(USER_IMAGE_BASE, 1, aspace_a);
-    ponger = thread_create_user(USER_IMAGE_BASE, 2, aspace_b);
-    BUG_ON(pinger == NULL || ponger == NULL);
-
-    thread_grant_cap(pinger, 1, &endpoint->object,
+    thread_grant_cap(threads[1], 1, &endpoint_a->object,
                      CAP_RIGHT_SEND | CAP_RIGHT_RECV);
-    thread_grant_cap(ponger, 1, &endpoint->object,
+    thread_grant_cap(threads[2], 1, &endpoint_a->object,
+                     CAP_RIGHT_SEND | CAP_RIGHT_RECV);
+    thread_grant_cap(threads[3], 1, &endpoint_b->object,
+                     CAP_RIGHT_SEND | CAP_RIGHT_RECV);
+    thread_grant_cap(threads[4], 1, &endpoint_b->object,
                      CAP_RIGHT_SEND | CAP_RIGHT_RECV);
 
-    kinfo("microkernel: endpoint cap slot 1, user threads %lu and %lu\n",
-          pinger->id, ponger->id);
-    kinfo("microkernel: entering EL0 scheduler\n");
-
+    kinfo("microkernel: 2 endpoints, %u user threads, entering EL0 scheduler\n",
+          (u32)USER_TASK_COUNT);
     scheduler_start();
     panic("scheduler returned to bootstrap");
 }

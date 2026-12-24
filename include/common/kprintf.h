@@ -14,6 +14,8 @@
 int kprintf(const char *fmt, ...);
 int vkprintf(const char *fmt, va_list args);
 int printf(const char *fmt, ...);
+void console_init(void);
+void console_write(const char *buf, size_t len);
 
 /*
  * This is a small kernel-local formatter. On the ILP32 bare-metal ABI the

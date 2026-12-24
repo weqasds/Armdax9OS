@@ -1,5 +1,6 @@
+#include <arch/arm64/system.h>
+#include <common/kprintf.h>
 #include <common/macro.h>
-#include <drivers/uart.h>
 #include <kernel/aspace.h>
 #include <kernel/ipc.h>
 #include <kernel/irq.h>
@@ -36,12 +37,31 @@ long do_syscall(struct pt_regs *regs)
     }
 
     switch (regs->x[8]) {
-    case SYS_DEBUG_PUTC:
-        uart_putc((char)(regs->x[0] & 0xff));
+    case SYS_DEBUG_PUTC: {
+        char ch = (char)(regs->x[0] & 0xff);
+
+        console_write(&ch, 1);
         return 0;
+    }
+    case SYS_DEBUG_WRITE: {
+        char buffer[128];
+        u64 length = regs->x[1];
+
+        if (length > sizeof(buffer)) {
+            return KERR_INVAL;
+        }
+        if (copy_from_user(thread->aspace, buffer, regs->x[0],
+                           (size_t)length) != 0) {
+            return KERR_EFAULT;
+        }
+        console_write(buffer, (size_t)length);
+        return 0;
+    }
     case SYS_YIELD:
         thread_yield();
         return 0;
+    case SYS_CAP_REVOKE:
+        return thread_cap_revoke(thread, regs->x[0]);
     case SYS_IPC_SEND: {
         struct ipc_message message;
         struct endpoint *endpoint =
@@ -80,6 +100,8 @@ long do_syscall(struct pt_regs *regs)
         return 0;
     case SYS_GET_TICKS:
         return (long)timer_ticks();
+    case SYS_GET_CPU:
+        return (long)(read_mpidr() & 0xff);
     default:
         return KERR_NOSYS;
     }

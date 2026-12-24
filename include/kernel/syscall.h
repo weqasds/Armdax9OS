@@ -7,6 +7,9 @@
 #define SYS_IPC_RECV 4
 #define SYS_THREAD_EXIT 5
 #define SYS_GET_TICKS 6
+#define SYS_CAP_REVOKE 7
+#define SYS_GET_CPU 8
+#define SYS_DEBUG_WRITE 9
 
 /* Fixed-size inline message used by the first synchronous IPC ABI. */
 #define IPC_MSG_WORDS 4

@@ -1,12 +1,14 @@
 #pragma once
 
 #include <common/list.h>
+#include <common/lock.h>
 #include <common/types.h>
 #include <kernel/aspace.h>
 #include <kernel/ipc.h>
 #include <kernel/irq.h>
 #include <kernel/object.h>
 #include <kernel/syscall.h>
+#include <platform/raspi3.h>
 
 /* Callee-saved context switched by arch/arm64/sched/context.S. */
 struct cpu_context {
@@ -46,19 +48,35 @@ struct thread {
     struct ipc_message ipc_message;
 };
 
+struct cpu_local {
+    struct thread *current;
+    struct thread *idle;
+    u64 next_heartbeat_tick;
+    volatile bool need_resched;
+    bool idle_logged;
+    u32 cpu_id;
+};
+
+extern struct cpu_local cpu_locals[PLAT_CPU_NUM];
+extern struct spin_lock scheduler_lock;
 extern char ret_to_user[];
+extern char ret_to_user_unlock[];
 extern void cpu_switch_to(struct cpu_context *prev, struct cpu_context *next);
 extern volatile u32 online_mask;
 
 void scheduler_init(void);
 void scheduler_start(void);
+void scheduler_cpu_start(u64 cpu);
+void scheduler_timer_tick(u32 cpu);
+void scheduler_preempt_from_irq(void);
 struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace);
 void thread_grant_cap(struct thread *thread, unsigned int slot,
                       struct kobject *object, u32 rights);
-void thread_make_runnable(struct thread *thread);
+long thread_cap_revoke(struct thread *thread, u64 slot);
+void thread_make_runnable_locked(struct thread *thread);
 void thread_yield(void);
 void thread_exit(void);
-void schedule(void);
+void schedule_locked(u64 flags);
 
 static inline struct thread *thread_current(void)
 {

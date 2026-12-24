@@ -9,6 +9,7 @@
 #include <drivers/uart.h>
 #include <kernel/irq.h>
 #include <kernel/microkernel.h>
+#include <kernel/thread.h>
 #include <kernel/timer.h>
 #include <mm/mm.h>
 #include <platform/raspi3.h>
@@ -59,10 +60,9 @@ static void secondary_main(u64 cpu)
     }
     cpu_status[cpu] = CPU_ONLINE;
     atomic_fetch_or_u32(&online_mask, 1U << cpu);
-
-    for (;;) {
-        wfi();
-    }
+    timer_init_cpu((u32)cpu);
+    scheduler_cpu_start(cpu);
+    arch_halt();
 }
 
 void secondary_start(u64 cpu)
@@ -105,6 +105,7 @@ static void kernel_main(u64 boot_arg)
 void boot_main(u64 boot_arg)
 {
     uart_init();
+    console_init();
     kprintf("\n");
     kinfo("ArmDax9OS bootstrap: CPU0 at EL%lu\n", read_currentel() >> 2);
 
@@ -112,6 +113,7 @@ void boot_main(u64 boot_arg)
     boot_mmu_print_info();
     mm_init();
     timer_init();
+    scheduler_init();
     smp_release_secondaries();
     kernel_main(boot_arg);
 }

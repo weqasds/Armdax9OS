@@ -175,3 +175,18 @@ ret_to_user:
     add sp, sp, #272
     eret
 .size ret_to_user, .-ret_to_user
+
+/*
+ * New threads inherit the scheduler lock from the CPU that first dispatches
+ * them. Release it by hand before entering the initial user frame; the user
+ * frame restores x0/x1 immediately afterwards.
+ */
+.balign 4
+.global ret_to_user_unlock
+.type ret_to_user_unlock, %function
+ret_to_user_unlock:
+    ldr x0, =scheduler_lock
+    stlr wzr, [x0]
+    sev
+    b ret_to_user
+.size ret_to_user_unlock, .-ret_to_user_unlock

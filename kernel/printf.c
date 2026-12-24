@@ -1,6 +1,14 @@
 #include <common/kprintf.h>
+#include <common/lock.h>
 #include <common/types.h>
 #include <drivers/uart.h>
+
+static struct spin_lock console_lock;
+
+void console_init(void)
+{
+    spin_lock_init(&console_lock);
+}
 
 static int emit_char(char ch)
 {
@@ -70,6 +78,7 @@ static int emit_number(u64 value, unsigned int base, bool upper, bool negative,
 
 int vkprintf(const char *fmt, va_list args)
 {
+    u64 flags = spin_lock_irqsave(&console_lock);
     int written = 0;
 
     while (*fmt != '\0') {
@@ -204,7 +213,18 @@ int vkprintf(const char *fmt, va_list args)
         }
     }
 
+    spin_unlock_irqrestore(&console_lock, flags);
     return written;
+}
+
+void console_write(const char *buf, size_t len)
+{
+    u64 flags = spin_lock_irqsave(&console_lock);
+
+    for (size_t i = 0; i < len; i++) {
+        uart_putc(buf[i]);
+    }
+    spin_unlock_irqrestore(&console_lock, flags);
 }
 
 int kprintf(const char *fmt, ...)

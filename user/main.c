@@ -1,10 +1,12 @@
 typedef unsigned long long u64;
 typedef long long s64;
 
-#define SYS_DEBUG_PUTC 1
 #define SYS_IPC_SEND 3
 #define SYS_IPC_RECV 4
 #define SYS_THREAD_EXIT 5
+#define SYS_CAP_REVOKE 7
+#define SYS_GET_CPU 8
+#define SYS_DEBUG_WRITE 9
 
 #define CAP_SLOT_ENDPOINT 1
 #define PING_MAGIC 0x50494e47ULL
@@ -34,24 +36,60 @@ static inline s64 syscall2(u64 number, u64 arg0, u64 arg1)
     return (s64)x0;
 }
 
+static u64 string_length(const char *text)
+{
+    u64 length = 0;
+
+    while (text[length] != '\0') {
+        length++;
+    }
+    return length;
+}
+
 static void debug_puts(const char *text)
 {
-    while (*text != '\0') {
-        syscall1(SYS_DEBUG_PUTC, (u64)(unsigned char)*text);
-        text++;
+    syscall2(SYS_DEBUG_WRITE, (u64)text, string_length(text));
+}
+
+static void debug_kv(const char *label, u64 value)
+{
+    char buffer[96];
+    char digits[24];
+    u64 position = 0;
+    u64 count = 0;
+
+    while (label[position] != '\0' && position < 72) {
+        buffer[position] = label[position];
+        position++;
+    }
+    do {
+        digits[count++] = (char)('0' + (value % 10));
+        value /= 10;
+    } while (value != 0);
+    while (count > 0) {
+        buffer[position++] = digits[--count];
+    }
+    buffer[position++] = '\n';
+    syscall2(SYS_DEBUG_WRITE, (u64)buffer, position);
+}
+
+static void task_spinner(void)
+{
+    u64 cpu = (u64)syscall1(SYS_GET_CPU, 0);
+    volatile u64 state = 1;
+
+    debug_kv("[user] spinner online cpu=", cpu);
+    for (;;) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
     }
 }
 
-static void task_ping(void)
+static void task_ping(const char *online_label, const char *pass_label)
 {
     u64 ok = 1;
-    u64 probe[4] = { 0, 0, 0, 0 };
+    u64 cpu = (u64)syscall1(SYS_GET_CPU, 0);
 
-    debug_puts("[user] pinger online\n");
-    /* Slot 7 is not populated: the kernel must reject this capability handle. */
-    if (syscall2(SYS_IPC_SEND, 7, (u64)probe) != KERR_PERM) {
-        ok = 0;
-    }
+    debug_kv(online_label, cpu);
     for (u64 sequence = 0; sequence < ROUND_TRIPS; sequence++) {
         u64 request[4] = { PING_MAGIC, sequence, 0, 0 };
         u64 reply[4] = { 0, 0, 0, 0 };
@@ -65,18 +103,30 @@ static void task_ping(void)
         if (reply[0] != PONG_MAGIC || reply[1] != sequence) {
             ok = 0;
         }
-        debug_puts("[user] pinger received pong\n");
     }
-    debug_puts(ok ? "USER_IPC_TEST: PASS (4 round trips)\n"
-                  : "USER_IPC_TEST: FAIL\n");
+
+    u64 probe[4] = { 0, 0, 0, 0 };
+    if (syscall1(SYS_CAP_REVOKE, CAP_SLOT_ENDPOINT) != 0) {
+        ok = 0;
+    }
+    if (syscall2(SYS_IPC_SEND, CAP_SLOT_ENDPOINT, (u64)probe) != KERR_PERM) {
+        ok = 0;
+    }
+
+    cpu = (u64)syscall1(SYS_GET_CPU, 0);
+    if (ok) {
+        debug_kv(pass_label, cpu);
+    } else {
+        debug_puts("USER_IPC_TEST: FAIL\n");
+    }
     syscall1(SYS_THREAD_EXIT, ok ? 0 : 1);
     for (;;) {
     }
 }
 
-static void task_pong(void)
+static void task_pong(const char *online_label, const char *done_label)
 {
-    debug_puts("[user] ponger online\n");
+    debug_kv(online_label, (u64)syscall1(SYS_GET_CPU, 0));
     for (u64 sequence = 0; sequence < ROUND_TRIPS; sequence++) {
         u64 request[4] = { 0, 0, 0, 0 };
         u64 reply[4] = { PONG_MAGIC, sequence, 0, 0 };
@@ -86,13 +136,12 @@ static void task_pong(void)
             debug_puts("USER_IPC_TEST: FAIL\n");
             syscall1(SYS_THREAD_EXIT, 2);
         }
-        debug_puts("[user] ponger received ping\n");
         if (syscall2(SYS_IPC_SEND, CAP_SLOT_ENDPOINT, (u64)reply) < 0) {
             debug_puts("USER_IPC_TEST: FAIL\n");
             syscall1(SYS_THREAD_EXIT, 3);
         }
     }
-    debug_puts("[user] ponger done\n");
+    debug_kv(done_label, (u64)syscall1(SYS_GET_CPU, 0));
     syscall1(SYS_THREAD_EXIT, 0);
     for (;;) {
     }
@@ -100,10 +149,28 @@ static void task_pong(void)
 
 void user_main(u64 role)
 {
-    if (role == 1) {
-        task_ping();
-    } else {
-        task_pong();
+    switch (role) {
+    case 1:
+        task_spinner();
+        break;
+    case 2:
+        task_ping("[user] pair A pinger online cpu=",
+                  "USER_IPC_TEST: PASS pair=A cpu=");
+        break;
+    case 3:
+        task_pong("[user] pair A ponger online cpu=",
+                  "[user] pair A ponger done cpu=");
+        break;
+    case 4:
+        task_ping("[user] pair B pinger online cpu=",
+                  "USER_IPC_TEST: PASS pair=B cpu=");
+        break;
+    case 5:
+        task_pong("[user] pair B ponger online cpu=",
+                  "[user] pair B ponger done cpu=");
+        break;
+    default:
+        break;
     }
     syscall1(SYS_THREAD_EXIT, 0xff);
     for (;;) {

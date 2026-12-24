@@ -3,6 +3,7 @@
 #include <common/kprintf.h>
 #include <common/macro.h>
 #include <kernel/irq.h>
+#include <kernel/thread.h>
 #include <kernel/timer.h>
 #include <platform/raspi3.h>
 
@@ -59,6 +60,9 @@ void trap_handler(struct pt_regs *regs, u64 vector)
     if (vector == VEC_EL1T_IRQ || vector == VEC_EL1H_IRQ ||
         vector == VEC_EL0_IRQ || vector == VEC_EL0_AARCH32_IRQ) {
         handle_irq(regs);
+        if (vector == VEC_EL0_IRQ) {
+            scheduler_preempt_from_irq();
+        }
         return;
     }
 
