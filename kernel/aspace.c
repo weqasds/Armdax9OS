@@ -150,6 +150,41 @@ paddr_t aspace_translate(const struct aspace *as, vaddr_t va)
     return (entry & PTE_ADDR_MASK) | (va & (PAGE_SIZE - 1));
 }
 
+static void free_table_level(u64 *table, int level)
+{
+    for (unsigned int i = 0; i < 512; i++) {
+        u64 entry = table[i];
+        paddr_t pa;
+
+        if (!(entry & PTE_VALID)) {
+            continue;
+        }
+        pa = entry & PTE_ADDR_MASK;
+        if (level < 3) {
+            if (!(entry & PTE_TABLE)) {
+                BUG("unexpected block mapping in user page table");
+            }
+            free_table_level((u64 *)phys_to_virt(pa), level + 1);
+        } else {
+            if (!(entry & PTE_TABLE)) {
+                BUG("unexpected block descriptor in user L3 table");
+            }
+            free_pages(phys_to_virt(pa), 0);
+        }
+    }
+    free_pages(table, 0);
+}
+
+void aspace_destroy(struct aspace *as)
+{
+    if (as == NULL) {
+        return;
+    }
+    /* The caller guarantees this aspace is no longer current on any CPU. */
+    free_table_level((u64 *)phys_to_virt(as->ttbr0), 0);
+    kfree(as);
+}
+
 static int copy_user_to_kernel(const struct aspace *as, void *dst,
                                vaddr_t user_src, size_t len, bool to_kernel)
 {

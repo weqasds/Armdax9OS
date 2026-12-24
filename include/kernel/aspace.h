@@ -12,6 +12,7 @@ struct aspace {
 };
 
 int aspace_create_user(struct aspace **out, const void *image, size_t image_size);
+void aspace_destroy(struct aspace *as);
 paddr_t aspace_translate(const struct aspace *as, vaddr_t va);
 int copy_from_user(const struct aspace *as, void *dst, vaddr_t user_src, size_t len);
 int copy_to_user(const struct aspace *as, vaddr_t user_dst, const void *src, size_t len);

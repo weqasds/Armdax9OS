@@ -1,9 +1,46 @@
+#include <common/atomic.h>
 #include <common/list.h>
 #include <common/lock.h>
 #include <common/macro.h>
 #include <kernel/ipc.h>
 #include <kernel/thread.h>
 #include <mm/kmalloc.h>
+
+static volatile u64 kobject_destroyed;
+
+void kobject_get(struct kobject *object)
+{
+    BUG_ON(object == NULL || object->refcount == 0);
+    object->refcount++;
+}
+
+void kobject_put(struct kobject *object)
+{
+    BUG_ON(object == NULL || object->refcount == 0);
+    object->refcount--;
+    if (object->refcount != 0) {
+        return;
+    }
+
+    switch (object->type) {
+    case KOBJ_ENDPOINT: {
+        struct endpoint *endpoint = (struct endpoint *)object;
+
+        BUG_ON(!list_empty(&endpoint->send_waiters));
+        BUG_ON(!list_empty(&endpoint->recv_waiters));
+        kfree(endpoint);
+        atomic_fetch_add_u64(&kobject_destroyed, 1);
+        break;
+    }
+    default:
+        BUG("cannot destroy kobject type %u", (u32)object->type);
+    }
+}
+
+u64 kobject_destroyed_count(void)
+{
+    return atomic_load_acquire_u64(&kobject_destroyed);
+}
 
 struct endpoint *endpoint_create(void)
 {

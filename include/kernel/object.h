@@ -27,3 +27,8 @@ static inline void kobject_init(struct kobject *object, enum kobject_type type)
     object->type = type;
     object->refcount = 1;
 }
+
+/* Reference changes are serialized by scheduler_lock. */
+void kobject_get(struct kobject *object);
+void kobject_put(struct kobject *object);
+u64 kobject_destroyed_count(void);

@@ -18,6 +18,7 @@ void microkernel_start(void)
     struct aspace *spaces[USER_TASK_COUNT] = { NULL };
     struct thread *threads[USER_TASK_COUNT] = { NULL };
     size_t image_size = (size_t)(user_image_end - user_image_start);
+    u64 flags;
 
     endpoint_a = endpoint_create();
     endpoint_b = endpoint_create();
@@ -39,6 +40,12 @@ void microkernel_start(void)
                      CAP_RIGHT_SEND | CAP_RIGHT_RECV);
     thread_grant_cap(threads[4], 1, &endpoint_b->object,
                      CAP_RIGHT_SEND | CAP_RIGHT_RECV);
+
+    /* Drop the creator's temporary references; capability slots own them now. */
+    flags = spin_lock_irqsave(&scheduler_lock);
+    kobject_put(&endpoint_a->object);
+    kobject_put(&endpoint_b->object);
+    spin_unlock_irqrestore(&scheduler_lock, flags);
 
     kinfo("microkernel: 2 endpoints, %u user threads, entering EL0 scheduler\n",
           (u32)USER_TASK_COUNT);

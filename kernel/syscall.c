@@ -62,6 +62,8 @@ long do_syscall(struct pt_regs *regs)
         return 0;
     case SYS_CAP_REVOKE:
         return thread_cap_revoke(thread, regs->x[0]);
+    case SYS_CAP_COPY:
+        return thread_cap_copy(thread, regs->x[0], regs->x[1], regs->x[2]);
     case SYS_IPC_SEND: {
         struct ipc_message message;
         struct endpoint *endpoint =

@@ -44,6 +44,7 @@ struct thread {
     enum thread_state state;
     struct list_head run_node;
     struct list_head wait_node;
+    struct list_head zombie_node;
     struct capability caps[CAP_MAX_SLOTS];
     struct ipc_message ipc_message;
 };
@@ -73,6 +74,7 @@ struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace);
 void thread_grant_cap(struct thread *thread, unsigned int slot,
                       struct kobject *object, u32 rights);
 long thread_cap_revoke(struct thread *thread, u64 slot);
+long thread_cap_copy(struct thread *thread, u64 dst_slot, u64 src_slot, u64 rights);
 void thread_make_runnable_locked(struct thread *thread);
 void thread_yield(void);
 void thread_exit(void);

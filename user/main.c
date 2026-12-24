@@ -7,8 +7,12 @@ typedef long long s64;
 #define SYS_CAP_REVOKE 7
 #define SYS_GET_CPU 8
 #define SYS_DEBUG_WRITE 9
+#define SYS_CAP_COPY 10
 
-#define CAP_SLOT_ENDPOINT 1
+#define CAP_SLOT_SOURCE 1
+#define CAP_SLOT_IPC 2
+#define CAP_RIGHT_SEND 1ULL
+#define CAP_RIGHT_RECV 2ULL
 #define PING_MAGIC 0x50494e47ULL
 #define PONG_MAGIC 0x504f4e47ULL
 #define ROUND_TRIPS 4ULL
@@ -32,6 +36,20 @@ static inline s64 syscall2(u64 number, u64 arg0, u64 arg1)
     __asm__ volatile("svc #0"
                      : "+r"(x0)
                      : "r"(x1), "r"(x8)
+                     : "memory");
+    return (s64)x0;
+}
+
+static inline s64 syscall3(u64 number, u64 arg0, u64 arg1, u64 arg2)
+{
+    register u64 x0 __asm__("x0") = arg0;
+    register u64 x1 __asm__("x1") = arg1;
+    register u64 x2 __asm__("x2") = arg2;
+    register u64 x8 __asm__("x8") = number;
+
+    __asm__ volatile("svc #0"
+                     : "+r"(x0)
+                     : "r"(x1), "r"(x2), "r"(x8)
                      : "memory");
     return (s64)x0;
 }
@@ -90,14 +108,18 @@ static void task_ping(const char *online_label, const char *pass_label)
     u64 cpu = (u64)syscall1(SYS_GET_CPU, 0);
 
     debug_kv(online_label, cpu);
+    if (syscall3(SYS_CAP_COPY, CAP_SLOT_IPC, CAP_SLOT_SOURCE,
+                 CAP_RIGHT_SEND | CAP_RIGHT_RECV) != 0) {
+        ok = 0;
+    }
     for (u64 sequence = 0; sequence < ROUND_TRIPS; sequence++) {
         u64 request[4] = { PING_MAGIC, sequence, 0, 0 };
         u64 reply[4] = { 0, 0, 0, 0 };
 
-        if (syscall2(SYS_IPC_SEND, CAP_SLOT_ENDPOINT, (u64)request) < 0) {
+        if (syscall2(SYS_IPC_SEND, CAP_SLOT_IPC, (u64)request) < 0) {
             ok = 0;
         }
-        if (syscall2(SYS_IPC_RECV, CAP_SLOT_ENDPOINT, (u64)reply) < 0) {
+        if (syscall2(SYS_IPC_RECV, CAP_SLOT_IPC, (u64)reply) < 0) {
             ok = 0;
         }
         if (reply[0] != PONG_MAGIC || reply[1] != sequence) {
@@ -106,10 +128,16 @@ static void task_ping(const char *online_label, const char *pass_label)
     }
 
     u64 probe[4] = { 0, 0, 0, 0 };
-    if (syscall1(SYS_CAP_REVOKE, CAP_SLOT_ENDPOINT) != 0) {
+    if (syscall1(SYS_CAP_REVOKE, CAP_SLOT_SOURCE) != 0) {
         ok = 0;
     }
-    if (syscall2(SYS_IPC_SEND, CAP_SLOT_ENDPOINT, (u64)probe) != KERR_PERM) {
+    if (syscall2(SYS_IPC_SEND, CAP_SLOT_SOURCE, (u64)probe) != KERR_PERM) {
+        ok = 0;
+    }
+    if (syscall1(SYS_CAP_REVOKE, CAP_SLOT_IPC) != 0) {
+        ok = 0;
+    }
+    if (syscall2(SYS_IPC_SEND, CAP_SLOT_IPC, (u64)probe) != KERR_PERM) {
         ok = 0;
     }
 
@@ -131,12 +159,12 @@ static void task_pong(const char *online_label, const char *done_label)
         u64 request[4] = { 0, 0, 0, 0 };
         u64 reply[4] = { PONG_MAGIC, sequence, 0, 0 };
 
-        if (syscall2(SYS_IPC_RECV, CAP_SLOT_ENDPOINT, (u64)request) < 0 ||
+        if (syscall2(SYS_IPC_RECV, CAP_SLOT_SOURCE, (u64)request) < 0 ||
             request[0] != PING_MAGIC || request[1] != sequence) {
             debug_puts("USER_IPC_TEST: FAIL\n");
             syscall1(SYS_THREAD_EXIT, 2);
         }
-        if (syscall2(SYS_IPC_SEND, CAP_SLOT_ENDPOINT, (u64)reply) < 0) {
+        if (syscall2(SYS_IPC_SEND, CAP_SLOT_SOURCE, (u64)reply) < 0) {
             debug_puts("USER_IPC_TEST: FAIL\n");
             syscall1(SYS_THREAD_EXIT, 3);
         }

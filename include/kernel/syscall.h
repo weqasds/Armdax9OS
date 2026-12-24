@@ -10,6 +10,7 @@
 #define SYS_CAP_REVOKE 7
 #define SYS_GET_CPU 8
 #define SYS_DEBUG_WRITE 9
+#define SYS_CAP_COPY 10
 
 /* Fixed-size inline message used by the first synchronous IPC ABI. */
 #define IPC_MSG_WORDS 4
