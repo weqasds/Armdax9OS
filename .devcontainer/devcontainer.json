@@ -1,13 +1,7 @@
 {
-    "name": "Armdax9OS Development",
-    "updateRemoteUserUID": true,
+    "name": "ArmDax9OS Kernel Development",
     "build": {
         "dockerfile": "Dockerfile",
-        "args": {
-            "USERNAME": "weqasds",
-            "USER_UID": "1000",
-            "USER_GID": "1000"
-        },
         "context": ".."
     },
     "customizations": {
@@ -15,18 +9,10 @@
             "extensions": [
                 "ms-vscode.cpptools",
                 "ms-vscode.cmake-tools",
-                "marus25.cortex-debug",
-                "dan-c-underwood.arm"
+                "ms-vscode.makefile-tools"
             ]
         }
     },
-    "containerEnv": {
-        "HTTP_PROXY": "http://host.docker.internal:7890",
-        "HTTPS_PROXY": "http://host.docker.internal:7890",
-        "NO_PROXY": "localhost,127.0.0.1,::1"
-    },
-    "runArgs": [
-        "--network=host"
-    ],
-    "remoteUser": "weqasds"
+    "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
+    "workspaceFolder": "/workspace"
 }

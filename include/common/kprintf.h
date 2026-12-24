@@ -1,0 +1,34 @@
+#pragma once
+
+#include <common/types.h>
+#include <stdarg.h>
+
+#ifndef LOG_LEVEL
+#define LOG_LEVEL 2
+#endif
+
+#define KLOG_ERROR 0
+#define KLOG_INFO 1
+#define KLOG_DEBUG 2
+
+int kprintf(const char *fmt, ...);
+int vkprintf(const char *fmt, va_list args);
+int printf(const char *fmt, ...);
+
+#if LOG_LEVEL >= KLOG_ERROR
+#define kerror(fmt, ...) kprintf("[ERROR] " fmt, ##__VA_ARGS__)
+#else
+#define kerror(fmt, ...) ((void)0)
+#endif
+
+#if LOG_LEVEL >= KLOG_INFO
+#define kinfo(fmt, ...) kprintf("[INFO] " fmt, ##__VA_ARGS__)
+#else
+#define kinfo(fmt, ...) ((void)0)
+#endif
+
+#if LOG_LEVEL >= KLOG_DEBUG
+#define kdebug(fmt, ...) kprintf("[DEBUG] " fmt, ##__VA_ARGS__)
+#else
+#define kdebug(fmt, ...) ((void)0)
+#endif
