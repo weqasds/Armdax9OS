@@ -57,8 +57,11 @@ struct thread {
 struct cpu_local {
     struct thread *current;
     struct thread *idle;
+    struct list_head runqueue;
     u64 next_heartbeat_tick;
+    u32 nr_runnable;
     volatile bool need_resched;
+    volatile bool idle_waiting;
     bool idle_logged;
     u32 cpu_id;
 };

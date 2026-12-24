@@ -14,6 +14,7 @@ static u64 timer_clock_hz;
 void timer_init_cpu(u32 cpu)
 {
     u64 control_address = (u64)phys_to_virt(RASPI3_LOCAL_TIMER_CNTL(cpu));
+    u64 mailbox_control = (u64)phys_to_virt(RASPI3_LOCAL_MBOX_CTRL(cpu));
     u32 control;
 
     write_cntp_ctl(0);
@@ -23,6 +24,8 @@ void timer_init_cpu(u32 cpu)
     control = mmio_read32(control_address);
     control |= RASPI3_LOCAL_TIMER_IRQ_CNTPNS;
     mmio_write32(control_address, control);
+    /* Core mailbox 0 is used as the cross-core scheduler wakeup IPI. */
+    mmio_write32(mailbox_control, 1U);
     isb();
 }
 

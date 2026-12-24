@@ -11,13 +11,13 @@
 struct spin_lock scheduler_lock;
 struct cpu_local cpu_locals[PLAT_CPU_NUM];
 
-static struct list_head runqueue;
 static struct list_head zombie_list;
 static struct list_head thread_list;
 static u64 next_thread_id;
 static volatile u32 scheduler_ready;
 static volatile u64 preempt_count;
 static volatile u64 reaped_total;
+static volatile u64 ipi_count;
 
 static u32 current_cpu_id(void)
 {
@@ -29,22 +29,111 @@ static void set_current_pointer(struct thread *thread)
     __asm__ volatile("msr tpidr_el1, %0" :: "r"((u64)thread) : "memory");
 }
 
-static void runqueue_push_locked(struct thread *thread)
+static void send_resched_ipi(u32 cpu)
 {
-    thread->state = THREAD_RUNNABLE;
-    list_add_tail(&thread->run_node, &runqueue);
+    u64 address = (u64)phys_to_virt(RASPI3_LOCAL_MBOX_SET(cpu, 0));
+
+    mmio_write32(address, 1U);
+    dsb_ishst();
+    atomic_fetch_add_u64(&ipi_count, 1);
 }
 
-static struct thread *runqueue_pop_locked(void)
+static void wake_cpu_if_idle_locked(u32 cpu)
+{
+    if (cpu < PLAT_CPU_NUM && cpu_locals[cpu].idle_waiting) {
+        send_resched_ipi(cpu);
+    }
+}
+
+static void local_push_locked(struct thread *thread, u32 cpu)
+{
+    thread->state = THREAD_RUNNABLE;
+    list_add_tail(&thread->run_node, &cpu_locals[cpu].runqueue);
+    cpu_locals[cpu].nr_runnable++;
+}
+
+static struct thread *local_pop_locked(u32 cpu)
 {
     struct thread *thread;
 
-    if (list_empty(&runqueue)) {
+    if (list_empty(&cpu_locals[cpu].runqueue)) {
         return NULL;
     }
-    thread = list_first_entry(&runqueue, struct thread, run_node);
+    thread = list_first_entry(&cpu_locals[cpu].runqueue, struct thread,
+                              run_node);
     list_del_init(&thread->run_node);
+    cpu_locals[cpu].nr_runnable--;
     return thread;
+}
+
+static u32 choose_cpu_locked(void)
+{
+    u32 best_cpu = 0;
+    u32 best_load = 0xffffffffU;
+
+    for (u32 cpu = 0; cpu < PLAT_CPU_NUM; cpu++) {
+        struct cpu_local *local = &cpu_locals[cpu];
+        u32 load = local->nr_runnable;
+
+        if (local->current != NULL && local->current != local->idle) {
+            load++;
+        }
+        if (load < best_load) {
+            best_load = load;
+            best_cpu = cpu;
+        }
+    }
+    return best_cpu;
+}
+
+static void enqueue_new_thread_locked(struct thread *thread)
+{
+    u32 cpu = choose_cpu_locked();
+
+    local_push_locked(thread, cpu);
+    wake_cpu_if_idle_locked(cpu);
+}
+
+static struct thread *runqueue_pop_any_locked(u32 cpu)
+{
+    struct thread *thread = local_pop_locked(cpu);
+
+    if (thread != NULL) {
+        return thread;
+    }
+    for (u32 step = 1; step < PLAT_CPU_NUM; step++) {
+        u32 other = (cpu + step) % PLAT_CPU_NUM;
+
+        thread = local_pop_locked(other);
+        if (thread != NULL) {
+            return thread;
+        }
+    }
+    return NULL;
+}
+
+/*
+ * A yielding/preempted thread must not immediately pop itself ahead of other
+ * runnable work. Ensure the local queue has another runnable thread first,
+ * stealing one from any other CPU queue if necessary.
+ */
+static bool prepare_local_switch_locked(u32 cpu)
+{
+    struct thread *stolen;
+
+    if (!list_empty(&cpu_locals[cpu].runqueue)) {
+        return true;
+    }
+    for (u32 step = 1; step < PLAT_CPU_NUM; step++) {
+        u32 other = (cpu + step) % PLAT_CPU_NUM;
+
+        stolen = local_pop_locked(other);
+        if (stolen != NULL) {
+            local_push_locked(stolen, cpu);
+            return true;
+        }
+    }
+    return false;
 }
 
 static struct thread *find_thread_locked(u64 tid)
@@ -189,13 +278,13 @@ static u32 reap_zombies_locked(void)
 void scheduler_init(void)
 {
     spin_lock_init(&scheduler_lock);
-    init_list_head(&runqueue);
     init_list_head(&zombie_list);
     init_list_head(&thread_list);
     next_thread_id = 1;
     scheduler_ready = 0;
     preempt_count = 0;
     reaped_total = 0;
+    ipi_count = 0;
 
     for (u32 cpu = 0; cpu < PLAT_CPU_NUM; cpu++) {
         struct thread *idle = kzalloc(sizeof(*idle));
@@ -209,8 +298,11 @@ void scheduler_init(void)
         init_list_head(&idle->all_node);
         cpu_locals[cpu].current = NULL;
         cpu_locals[cpu].idle = idle;
+        init_list_head(&cpu_locals[cpu].runqueue);
         cpu_locals[cpu].next_heartbeat_tick = 0;
+        cpu_locals[cpu].nr_runnable = 0;
         cpu_locals[cpu].need_resched = false;
+        cpu_locals[cpu].idle_waiting = false;
         cpu_locals[cpu].idle_logged = false;
         cpu_locals[cpu].cpu_id = cpu;
     }
@@ -230,7 +322,7 @@ struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace)
     thread->join_waiter = NULL;
     thread->exit_code = 0;
     list_add_tail(&thread->all_node, &thread_list);
-    runqueue_push_locked(thread);
+    enqueue_new_thread_locked(thread);
     spin_unlock_irqrestore(&scheduler_lock, flags);
     return thread;
 }
@@ -280,7 +372,7 @@ long thread_start_user(struct thread *parent, u64 tid)
         spin_unlock_irqrestore(&scheduler_lock, flags);
         return KERR_INVAL;
     }
-    runqueue_push_locked(child);
+    enqueue_new_thread_locked(child);
     spin_unlock_irqrestore(&scheduler_lock, flags);
     return 0;
 }
@@ -468,7 +560,7 @@ void thread_make_runnable_locked(struct thread *thread)
     if (thread->state != THREAD_BLOCKED) {
         return;
     }
-    runqueue_push_locked(thread);
+    enqueue_new_thread_locked(thread);
 }
 
 /*
@@ -482,16 +574,18 @@ void schedule_locked(u64 flags)
     u32 cpu = current_cpu_id();
     struct cpu_local *local = &cpu_locals[cpu];
     struct thread *prev = local->current;
-    struct thread *next = runqueue_pop_locked();
+    struct thread *next = runqueue_pop_any_locked(cpu);
 
     local->need_resched = false;
     if (next != NULL) {
+        local->idle_waiting = false;
         next->state = THREAD_RUNNING;
         local->current = next;
         aspace_switch(next->aspace);
         set_current_pointer(next);
         cpu_switch_to(&prev->context, &next->context);
     } else {
+        local->idle_waiting = true;
         local->current = local->idle;
         set_current_pointer(local->idle);
         cpu_switch_to(&prev->context, &local->idle->context);
@@ -512,8 +606,9 @@ static void scheduler_idle_loop(u32 cpu)
         u32 reaped;
 
         reaped = reap_zombies_locked();
+        local->idle_waiting = false;
         local->need_resched = false;
-        next = runqueue_pop_locked();
+        next = runqueue_pop_any_locked(cpu);
         if (next != NULL) {
             next->state = THREAD_RUNNING;
             local->current = next;
@@ -531,6 +626,7 @@ static void scheduler_idle_loop(u32 cpu)
         }
 
         local->current = local->idle;
+        local->idle_waiting = true;
         set_current_pointer(local->idle);
         announce = !local->idle_logged;
         local->idle_logged = true;
@@ -547,10 +643,11 @@ static void scheduler_idle_loop(u32 cpu)
         }
         if (timer_ticks() >= local->next_heartbeat_tick) {
             local->next_heartbeat_tick = timer_ticks() + TIMER_TICK_HZ * 2;
-            kprintf("KERNEL_ALIVE ticks=%lu cpu=%u preempts=%lu reaped=%lu "
-                    "kobjects=%lu online=0x%x\n",
+            kprintf("KERNEL_ALIVE ticks=%lu cpu=%u preempts=%lu ipis=%lu "
+                    "reaped=%lu kobjects=%lu online=0x%x\n",
                     timer_ticks(), cpu,
                     atomic_load_acquire_u64(&preempt_count),
+                    atomic_load_acquire_u64(&ipi_count),
                     atomic_load_acquire_u64(&reaped_total),
                     kobject_destroyed_count(),
                     atomic_load_acquire_u32(&online_mask));
@@ -573,6 +670,7 @@ void scheduler_cpu_start(u64 cpu)
     flags = spin_lock_irqsave(&scheduler_lock);
     cpu_locals[cpu].current = cpu_locals[cpu].idle;
     cpu_locals[cpu].need_resched = false;
+    cpu_locals[cpu].idle_waiting = false;
     set_current_pointer(cpu_locals[cpu].idle);
     spin_lock_release(&scheduler_lock);
     arch_irq_restore(flags);
@@ -586,6 +684,7 @@ void scheduler_start(void)
     arch_irq_disable();
     flags = spin_lock_irqsave(&scheduler_lock);
     cpu_locals[0].current = cpu_locals[0].idle;
+    cpu_locals[0].idle_waiting = false;
     set_current_pointer(cpu_locals[0].idle);
     atomic_store_release_u32(&scheduler_ready, 1);
     dsb_ishst();
@@ -605,11 +704,16 @@ void thread_yield(void)
         return;
     }
     flags = spin_lock_irqsave(&scheduler_lock);
-    if (thread == local->idle || list_empty(&runqueue)) {
+    if (thread == local->idle) {
         spin_unlock_irqrestore(&scheduler_lock, flags);
         return;
     }
-    runqueue_push_locked(thread);
+    local->idle_waiting = false;
+    if (!prepare_local_switch_locked(local->cpu_id)) {
+        spin_unlock_irqrestore(&scheduler_lock, flags);
+        return;
+    }
+    local_push_locked(thread, local->cpu_id);
     schedule_locked(flags);
 }
 
@@ -656,12 +760,16 @@ void scheduler_preempt_from_irq(void)
 
     flags = spin_lock_irqsave(&scheduler_lock);
     local->need_resched = false;
-    if (thread_current() != current || current->state != THREAD_RUNNING ||
-        list_empty(&runqueue)) {
+    if (thread_current() != current || current->state != THREAD_RUNNING) {
         spin_unlock_irqrestore(&scheduler_lock, flags);
         return;
     }
-    runqueue_push_locked(current);
+    local->idle_waiting = false;
+    if (!prepare_local_switch_locked(cpu)) {
+        spin_unlock_irqrestore(&scheduler_lock, flags);
+        return;
+    }
+    local_push_locked(current, cpu);
     atomic_fetch_add_u64(&preempt_count, 1);
     schedule_locked(flags);
 }

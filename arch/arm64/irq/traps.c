@@ -26,6 +26,14 @@ void handle_irq(struct pt_regs *regs)
         timer_handle_irq();
         source &= ~RASPI3_LOCAL_TIMER_IRQ_CNTPNS;
     }
+    if (source & RASPI3_LOCAL_MAILBOX_IRQ0) {
+        u64 clear_address =
+            (u64)phys_to_virt(RASPI3_LOCAL_MBOX_RDCLR(cpu, 0));
+
+        mmio_write32(clear_address, 1U);
+        dsb_ishst();
+        source &= ~RASPI3_LOCAL_MAILBOX_IRQ0;
+    }
     if (source != 0) {
         unhandled_irq_count++;
     }
