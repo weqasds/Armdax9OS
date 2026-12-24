@@ -6,6 +6,7 @@ enum kobject_type {
     KOBJ_NONE = 0,
     KOBJ_ENDPOINT,
     KOBJ_THREAD,
+    KOBJ_CONSOLE,
 };
 
 struct kobject {
@@ -16,6 +17,7 @@ struct kobject {
 #define CAP_MAX_SLOTS 16
 #define CAP_RIGHT_SEND (1U << 0)
 #define CAP_RIGHT_RECV (1U << 1)
+#define CAP_RIGHT_CONSOLE (1U << 2)
 
 struct capability {
     struct kobject *object;

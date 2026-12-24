@@ -50,16 +50,7 @@ target_link_options(user_init.elf PRIVATE
     -Wl,--build-id=none
 )
 
-set(USER_IMAGE_BIN "${CMAKE_BINARY_DIR}/user_init.bin")
-add_custom_command(
-    OUTPUT "${USER_IMAGE_BIN}"
-    COMMAND "${ARM_OBJCOPY}" -O binary "$<TARGET_FILE:user_init.elf>" "${USER_IMAGE_BIN}"
-    DEPENDS user_init.elf
-    COMMENT "Generating user_init.bin"
-    VERBATIM
-)
-add_custom_target(user_image ALL DEPENDS "${USER_IMAGE_BIN}")
-
+set(USER_IMAGE_ELF "${CMAKE_BINARY_DIR}/user_init.elf")
 set(USER_IMAGE_ASM "${CMAKE_BINARY_DIR}/user_image.S")
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/user/user_image.S.in"
@@ -68,7 +59,7 @@ configure_file(
 )
 set_source_files_properties("${USER_IMAGE_ASM}" PROPERTIES
     GENERATED TRUE
-    OBJECT_DEPENDS "${USER_IMAGE_BIN}"
+    OBJECT_DEPENDS "${USER_IMAGE_ELF}"
 )
 
 # ---------------------------------------------------------------------------
@@ -108,7 +99,7 @@ set_target_properties(kernel8 PROPERTIES
     SUFFIX ".elf"
     LINK_DEPENDS "${KERNEL_LINKER_SCRIPT}"
 )
-add_dependencies(kernel8 user_image)
+add_dependencies(kernel8 user_init.elf)
 
 target_include_directories(kernel8 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_definitions(kernel8 PRIVATE LOG_LEVEL=2)

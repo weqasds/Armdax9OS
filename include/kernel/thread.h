@@ -29,6 +29,7 @@ struct cpu_context {
 
 enum thread_state {
     THREAD_UNUSED = 0,
+    THREAD_SUSPENDED,
     THREAD_RUNNABLE,
     THREAD_RUNNING,
     THREAD_BLOCKED,
@@ -45,8 +46,12 @@ struct thread {
     struct list_head run_node;
     struct list_head wait_node;
     struct list_head zombie_node;
+    struct list_head all_node;
     struct capability caps[CAP_MAX_SLOTS];
     struct ipc_message ipc_message;
+    struct thread *parent;
+    struct thread *join_waiter;
+    u64 exit_code;
 };
 
 struct cpu_local {
@@ -75,9 +80,15 @@ void thread_grant_cap(struct thread *thread, unsigned int slot,
                       struct kobject *object, u32 rights);
 long thread_cap_revoke(struct thread *thread, u64 slot);
 long thread_cap_copy(struct thread *thread, u64 dst_slot, u64 src_slot, u64 rights);
+long thread_cap_grant(struct thread *caller, u64 target_tid, u64 src_slot,
+                      u64 dst_slot, u64 rights);
+long thread_endpoint_create(struct thread *thread);
+long thread_spawn_user(u64 entry, u64 arg);
+long thread_start_user(struct thread *parent, u64 tid);
+long thread_wait_user(struct thread *parent, u64 tid, u64 *exit_code);
 void thread_make_runnable_locked(struct thread *thread);
 void thread_yield(void);
-void thread_exit(void);
+void thread_exit(u64 status);
 void schedule_locked(u64 flags);
 
 static inline struct thread *thread_current(void)

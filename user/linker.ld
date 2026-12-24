@@ -5,7 +5,7 @@ ENTRY(_start)
 PHDRS
 {
     text PT_LOAD FLAGS(5); /* user R X: code and read-only literals */
-    data PT_LOAD FLAGS(6); /* user R W: currently empty, reserved */
+    data PT_LOAD FLAGS(6); /* user R W: writable data and BSS */
 }
 
 SECTIONS
@@ -16,9 +16,13 @@ SECTIONS
     .text : {
         KEEP(*(.text.entry))
         *(.text .text.*)
+    } :text
+
+    .rodata : ALIGN(4096) {
         *(.rodata .rodata.*)
     } :text
 
+    . = ALIGN(4096);
     .data : {
         *(.data .data.*)
     } :data

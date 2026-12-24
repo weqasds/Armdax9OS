@@ -98,12 +98,35 @@ long do_syscall(struct pt_regs *regs)
         return 0;
     }
     case SYS_THREAD_EXIT:
-        thread_exit();
+        thread_exit(regs->x[0]);
         return 0;
     case SYS_GET_TICKS:
         return (long)timer_ticks();
     case SYS_GET_CPU:
         return (long)(read_mpidr() & 0xff);
+    case SYS_ENDPOINT_CREATE:
+        return thread_endpoint_create(thread);
+    case SYS_CAP_GRANT:
+        return thread_cap_grant(thread, regs->x[0], regs->x[1],
+                                regs->x[2], regs->x[3]);
+    case SYS_THREAD_SPAWN:
+        return thread_spawn_user(regs->x[0], regs->x[1]);
+    case SYS_THREAD_START:
+        return thread_start_user(thread, regs->x[0]);
+    case SYS_THREAD_WAIT: {
+        u64 exit_code = 0;
+        long result = thread_wait_user(thread, regs->x[0], &exit_code);
+
+        if (result < 0) {
+            return result;
+        }
+        if (regs->x[1] != 0 &&
+            copy_to_user(thread->aspace, regs->x[1], &exit_code,
+                         sizeof(exit_code)) != 0) {
+            return KERR_EFAULT;
+        }
+        return 0;
+    }
     default:
         return KERR_NOSYS;
     }

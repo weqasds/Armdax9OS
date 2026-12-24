@@ -13,6 +13,7 @@ struct cpu_local cpu_locals[PLAT_CPU_NUM];
 
 static struct list_head runqueue;
 static struct list_head zombie_list;
+static struct list_head thread_list;
 static u64 next_thread_id;
 static volatile u32 scheduler_ready;
 static volatile u64 preempt_count;
@@ -46,40 +47,35 @@ static struct thread *runqueue_pop_locked(void)
     return thread;
 }
 
-void scheduler_init(void)
+static struct thread *find_thread_locked(u64 tid)
 {
-    spin_lock_init(&scheduler_lock);
-    init_list_head(&runqueue);
-    init_list_head(&zombie_list);
-    next_thread_id = 1;
-    scheduler_ready = 0;
-    preempt_count = 0;
-    reaped_total = 0;
+    struct list_head *pos;
 
-    for (u32 cpu = 0; cpu < PLAT_CPU_NUM; cpu++) {
-        struct thread *idle = kzalloc(sizeof(*idle));
+    for (pos = thread_list.next; pos != &thread_list; pos = pos->next) {
+        struct thread *thread = container_of(pos, struct thread, all_node);
 
-        BUG_ON(idle == NULL);
-        idle->id = cpu;
-        idle->state = THREAD_RUNNING;
-        init_list_head(&idle->run_node);
-        init_list_head(&idle->wait_node);
-        init_list_head(&idle->zombie_node);
-        cpu_locals[cpu].current = NULL;
-        cpu_locals[cpu].idle = idle;
-        cpu_locals[cpu].next_heartbeat_tick = 0;
-        cpu_locals[cpu].need_resched = false;
-        cpu_locals[cpu].idle_logged = false;
-        cpu_locals[cpu].cpu_id = cpu;
+        if (thread->id == tid) {
+            return thread;
+        }
     }
+    return NULL;
 }
 
-struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace)
+static struct thread *find_child_locked(struct thread *parent, u64 tid)
+{
+    struct thread *thread = find_thread_locked(tid);
+
+    if (thread == NULL || thread->parent != parent) {
+        return NULL;
+    }
+    return thread;
+}
+
+static struct thread *thread_alloc(u64 entry, u64 arg, struct aspace *aspace)
 {
     struct thread *thread;
     void *kernel_stack;
     struct pt_regs *frame;
-    u64 flags;
 
     thread = kzalloc(sizeof(*thread));
     if (thread == NULL) {
@@ -98,6 +94,7 @@ struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace)
     init_list_head(&thread->run_node);
     init_list_head(&thread->wait_node);
     init_list_head(&thread->zombie_node);
+    init_list_head(&thread->all_node);
 
     frame = (struct pt_regs *)(thread->kstack_top - sizeof(struct pt_regs));
     frame->elr = entry;
@@ -105,21 +102,209 @@ struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace)
     frame->x[0] = arg;
     frame->spsr = 0; /* EL0t, DAIF unmasked on eret */
 
-    /*
-     * The scheduler lock is held across every context switch. A brand-new
-     * thread therefore enters through ret_to_user_unlock, which releases the
-     * scheduler lock before restoring the initial user frame.
-     */
     thread->context.x30 = (u64)ret_to_user_unlock;
     thread->context.sp = (u64)frame;
     dsb_ishst();
+    return thread;
+}
 
+static void thread_destroy_locked(struct thread *thread)
+{
+    struct list_head *pos;
+    struct list_head *next;
+
+    BUG_ON(thread == NULL);
+    BUG_ON(thread_current() == thread);
+
+    list_del_init(&thread->all_node);
+    list_del_init(&thread->zombie_node);
+
+    /*
+     * A dying parent orphans its children. Already-exited orphans move to
+     * the automatic reap list; live orphans become parentless and will be
+     * reaped automatically when they eventually exit.
+     */
+    for (pos = thread_list.next; pos != &thread_list; pos = next) {
+        struct thread *child;
+
+        next = pos->next;
+        child = container_of(pos, struct thread, all_node);
+        if (child->parent == thread) {
+            child->parent = NULL;
+            if (child->state == THREAD_ZOMBIE &&
+                list_empty(&child->zombie_node)) {
+                list_add_tail(&child->zombie_node, &zombie_list);
+            }
+            if (child->join_waiter == thread) {
+                child->join_waiter = NULL;
+            }
+        }
+    }
+
+    for (unsigned int i = 0; i < CAP_MAX_SLOTS; i++) {
+        struct kobject *object = thread->caps[i].object;
+
+        thread->caps[i].object = NULL;
+        thread->caps[i].rights = 0;
+        if (object != NULL) {
+            kobject_put(object);
+        }
+    }
+    if (thread->aspace != NULL) {
+        aspace_destroy(thread->aspace);
+        thread->aspace = NULL;
+    }
+    if (thread->kstack_base != 0) {
+        free_pages((void *)thread->kstack_base, 1);
+        thread->kstack_base = 0;
+    }
+    kfree(thread);
+    atomic_fetch_add_u64(&reaped_total, 1);
+}
+
+/*
+ * Called with scheduler_lock held while the current CPU is idle. A zombie is
+ * placed on this list only from thread_exit() and can only be observed here
+ * after its outgoing context switch completed while the lock was held, so its
+ * kernel stack and address space are no longer in use.
+ */
+static u32 reap_zombies_locked(void)
+{
+    u32 reaped = 0;
+
+    while (!list_empty(&zombie_list)) {
+        struct thread *thread =
+            list_first_entry(&zombie_list, struct thread, zombie_node);
+
+        list_del_init(&thread->zombie_node);
+        for (u32 cpu = 0; cpu < PLAT_CPU_NUM; cpu++) {
+            BUG_ON(cpu_locals[cpu].current == thread);
+        }
+        thread_destroy_locked(thread);
+        reaped++;
+    }
+    return reaped;
+}
+
+void scheduler_init(void)
+{
+    spin_lock_init(&scheduler_lock);
+    init_list_head(&runqueue);
+    init_list_head(&zombie_list);
+    init_list_head(&thread_list);
+    next_thread_id = 1;
+    scheduler_ready = 0;
+    preempt_count = 0;
+    reaped_total = 0;
+
+    for (u32 cpu = 0; cpu < PLAT_CPU_NUM; cpu++) {
+        struct thread *idle = kzalloc(sizeof(*idle));
+
+        BUG_ON(idle == NULL);
+        idle->id = cpu;
+        idle->state = THREAD_RUNNING;
+        init_list_head(&idle->run_node);
+        init_list_head(&idle->wait_node);
+        init_list_head(&idle->zombie_node);
+        init_list_head(&idle->all_node);
+        cpu_locals[cpu].current = NULL;
+        cpu_locals[cpu].idle = idle;
+        cpu_locals[cpu].next_heartbeat_tick = 0;
+        cpu_locals[cpu].need_resched = false;
+        cpu_locals[cpu].idle_logged = false;
+        cpu_locals[cpu].cpu_id = cpu;
+    }
+}
+
+struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace)
+{
+    struct thread *thread = thread_alloc(entry, arg, aspace);
+    u64 flags;
+
+    if (thread == NULL) {
+        return NULL;
+    }
     flags = spin_lock_irqsave(&scheduler_lock);
     thread->id = next_thread_id++;
-    thread->state = THREAD_RUNNABLE;
-    list_add_tail(&thread->run_node, &runqueue);
+    thread->parent = NULL;
+    thread->join_waiter = NULL;
+    thread->exit_code = 0;
+    list_add_tail(&thread->all_node, &thread_list);
+    runqueue_push_locked(thread);
     spin_unlock_irqrestore(&scheduler_lock, flags);
     return thread;
+}
+
+long thread_spawn_user(u64 entry, u64 arg)
+{
+    struct thread *parent = thread_current();
+    struct aspace *child_aspace = NULL;
+    struct thread *child;
+    u64 flags;
+
+    if (parent == NULL || parent == cpu_locals[current_cpu_id()].idle) {
+        return KERR_INVAL;
+    }
+    if (aspace_clone_user(parent->aspace, &child_aspace) != 0) {
+        return KERR_INVAL;
+    }
+    if (aspace_translate(child_aspace, entry) == 0) {
+        aspace_destroy(child_aspace);
+        return KERR_INVAL;
+    }
+
+    child = thread_alloc(entry, arg, child_aspace);
+    if (child == NULL) {
+        aspace_destroy(child_aspace);
+        return KERR_INVAL;
+    }
+
+    flags = spin_lock_irqsave(&scheduler_lock);
+    child->id = next_thread_id++;
+    child->parent = parent;
+    child->join_waiter = NULL;
+    child->exit_code = 0;
+    child->state = THREAD_SUSPENDED;
+    list_add_tail(&child->all_node, &thread_list);
+    spin_unlock_irqrestore(&scheduler_lock, flags);
+    return (long)child->id;
+}
+
+long thread_start_user(struct thread *parent, u64 tid)
+{
+    struct thread *child;
+    u64 flags = spin_lock_irqsave(&scheduler_lock);
+
+    child = find_child_locked(parent, tid);
+    if (child == NULL || child->state != THREAD_SUSPENDED) {
+        spin_unlock_irqrestore(&scheduler_lock, flags);
+        return KERR_INVAL;
+    }
+    runqueue_push_locked(child);
+    spin_unlock_irqrestore(&scheduler_lock, flags);
+    return 0;
+}
+
+long thread_wait_user(struct thread *parent, u64 tid, u64 *exit_code)
+{
+    for (;;) {
+        u64 flags = spin_lock_irqsave(&scheduler_lock);
+        struct thread *child = find_child_locked(parent, tid);
+
+        if (child == NULL || child->state == THREAD_SUSPENDED) {
+            spin_unlock_irqrestore(&scheduler_lock, flags);
+            return KERR_INVAL;
+        }
+        if (child->state == THREAD_ZOMBIE) {
+            *exit_code = child->exit_code;
+            thread_destroy_locked(child);
+            spin_unlock_irqrestore(&scheduler_lock, flags);
+            return 0;
+        }
+        child->join_waiter = parent;
+        parent->state = THREAD_BLOCKED;
+        schedule_locked(flags);
+    }
 }
 
 void thread_grant_cap(struct thread *thread, unsigned int slot,
@@ -204,53 +389,78 @@ long thread_cap_copy(struct thread *thread, u64 dst_slot, u64 src_slot, u64 righ
     return 0;
 }
 
-static void thread_destroy_locked(struct thread *thread)
+long thread_cap_grant(struct thread *caller, u64 target_tid, u64 src_slot,
+                      u64 dst_slot, u64 rights)
 {
-    for (unsigned int i = 0; i < CAP_MAX_SLOTS; i++) {
-        struct kobject *object = thread->caps[i].object;
+    struct thread *target;
+    struct capability *source;
+    struct capability *destination;
+    struct kobject *object;
+    struct kobject *old;
+    u64 flags;
 
-        thread->caps[i].object = NULL;
-        thread->caps[i].rights = 0;
-        if (object != NULL) {
-            kobject_put(object);
-        }
+    if (caller == NULL || src_slot >= CAP_MAX_SLOTS ||
+        dst_slot >= CAP_MAX_SLOTS) {
+        return KERR_INVAL;
     }
-    if (thread->aspace != NULL) {
-        aspace_destroy(thread->aspace);
-        thread->aspace = NULL;
+
+    flags = spin_lock_irqsave(&scheduler_lock);
+    target = find_child_locked(caller, target_tid);
+    if (target == NULL || target->state == THREAD_ZOMBIE) {
+        spin_unlock_irqrestore(&scheduler_lock, flags);
+        return KERR_INVAL;
     }
-    if (thread->kstack_base != 0) {
-        free_pages((void *)thread->kstack_base, 1);
-        thread->kstack_base = 0;
+    source = &caller->caps[src_slot];
+    object = source->object;
+    if (object == NULL) {
+        spin_unlock_irqrestore(&scheduler_lock, flags);
+        return KERR_INVAL;
     }
-    kfree(thread);
+    if ((rights & ~(u64)source->rights) != 0 || rights > 0xffffffffULL) {
+        spin_unlock_irqrestore(&scheduler_lock, flags);
+        return KERR_PERM;
+    }
+    destination = &target->caps[dst_slot];
+    old = destination->object;
+    destination->object = object;
+    destination->rights = (u32)rights;
+    kobject_get(object);
+    if (old != NULL) {
+        kobject_put(old);
+    }
+    spin_unlock_irqrestore(&scheduler_lock, flags);
+    return 0;
 }
 
-/*
- * Must be called with scheduler_lock held while the current CPU is idle. A
- * zombie is placed on this list only from thread_exit() and can only be
- * observed here after its outgoing context switch completed while the lock
- * was held, so its kernel stack and address space are no longer in use.
- */
-static u32 reap_zombies_locked(void)
+long thread_endpoint_create(struct thread *thread)
 {
-    u32 reaped = 0;
+    struct endpoint *endpoint;
+    u64 flags;
+    long slot = KERR_INVAL;
 
-    while (!list_empty(&zombie_list)) {
-        struct thread *thread =
-            list_first_entry(&zombie_list, struct thread, zombie_node);
+    if (thread == NULL) {
+        return KERR_INVAL;
+    }
+    endpoint = endpoint_create();
+    if (endpoint == NULL) {
+        return KERR_INVAL;
+    }
 
-        list_del_init(&thread->zombie_node);
-        for (u32 cpu = 0; cpu < PLAT_CPU_NUM; cpu++) {
-            BUG_ON(cpu_locals[cpu].current == thread);
+    flags = spin_lock_irqsave(&scheduler_lock);
+    for (unsigned int i = 0; i < CAP_MAX_SLOTS; i++) {
+        if (thread->caps[i].object == NULL) {
+            /* Transfer the creator reference from endpoint_create(). */
+            thread->caps[i].object = &endpoint->object;
+            thread->caps[i].rights = CAP_RIGHT_SEND | CAP_RIGHT_RECV;
+            slot = (long)i;
+            break;
         }
-        thread_destroy_locked(thread);
-        reaped++;
     }
-    if (reaped != 0) {
-        atomic_fetch_add_u64(&reaped_total, reaped);
+    if (slot < 0) {
+        kobject_put(&endpoint->object);
     }
-    return reaped;
+    spin_unlock_irqrestore(&scheduler_lock, flags);
+    return slot;
 }
 
 void thread_make_runnable_locked(struct thread *thread)
@@ -403,14 +613,24 @@ void thread_yield(void)
     schedule_locked(flags);
 }
 
-void thread_exit(void)
+void thread_exit(u64 status)
 {
     u64 flags = spin_lock_irqsave(&scheduler_lock);
     struct thread *thread = thread_current();
 
     if (thread != NULL) {
+        thread->exit_code = status;
         thread->state = THREAD_ZOMBIE;
-        list_add_tail(&thread->zombie_node, &zombie_list);
+        if (thread->parent != NULL) {
+            if (thread->join_waiter != NULL) {
+                struct thread *waiter = thread->join_waiter;
+
+                thread->join_waiter = NULL;
+                thread_make_runnable_locked(waiter);
+            }
+        } else {
+            list_add_tail(&thread->zombie_node, &zombie_list);
+        }
     }
     schedule_locked(flags);
     __builtin_unreachable();
