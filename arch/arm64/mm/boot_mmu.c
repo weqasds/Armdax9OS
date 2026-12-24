@@ -23,6 +23,8 @@ static u64 ttbr0_l2[TABLE_ENTRIES] ALIGN(4096);
 static u64 ttbr1_l0[TABLE_ENTRIES] ALIGN(4096);
 static u64 ttbr1_l1[TABLE_ENTRIES] ALIGN(4096);
 static u64 ttbr1_l2[TABLE_ENTRIES] ALIGN(4096);
+static u64 ttbr0_local_l2[TABLE_ENTRIES] ALIGN(4096);
+static u64 ttbr1_local_l2[TABLE_ENTRIES] ALIGN(4096);
 
 _Static_assert(((KBASE >> 39) & 0x1ff) == 256,
                "KBASE must start in the upper half of a 48-bit address space");
@@ -62,11 +64,22 @@ static void build_boot_tables(void)
     clear_table(ttbr1_l0);
     clear_table(ttbr1_l1);
     clear_table(ttbr1_l2);
+    clear_table(ttbr0_local_l2);
+    clear_table(ttbr1_local_l2);
 
     ttbr0_l0[0] = table_descriptor(ttbr0_l1);
     ttbr0_l1[0] = table_descriptor(ttbr0_l2);
+    ttbr0_l1[1] = table_descriptor(ttbr0_local_l2);
     ttbr1_l0[256] = table_descriptor(ttbr1_l1);
     ttbr1_l1[0] = table_descriptor(ttbr1_l2);
+    ttbr1_l1[1] = table_descriptor(ttbr1_local_l2);
+
+    /*
+     * The ARM-local peripherals start exactly at 1 GiB, so they need a
+     * second-level table under L1 index 1 in both translation regimes.
+     */
+    ttbr0_local_l2[0] = RASPI3_LOCAL_PERIPHERAL_BASE | device_flags();
+    ttbr1_local_l2[0] = RASPI3_LOCAL_PERIPHERAL_BASE | device_flags();
 
     for (u64 i = 0; i < TABLE_ENTRIES; i++) {
         u64 pa = i << PMD_SHIFT;
@@ -146,7 +159,8 @@ void boot_mmu_init(void)
     build_boot_tables();
     dsb_sy();
     program_mmu_registers();
-    kinfo("mmu: identity map [0, 1 GiB) + direct map at 0x%lx\n", KBASE);
+    kinfo("mmu: identity map + direct map at 0x%lx (RAM, MMIO, local IRQ)\n",
+          KBASE);
 }
 
 void boot_mmu_activate_secondary(void)
