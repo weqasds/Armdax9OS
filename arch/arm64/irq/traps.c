@@ -1,7 +1,6 @@
 #include <arch/arm64/system.h>
 #include <common/kprintf.h>
 #include <common/macro.h>
-#include <drivers/uart.h>
 #include <kernel/irq.h>
 #include <kernel/timer.h>
 #include <platform/raspi3.h>
@@ -33,23 +32,6 @@ void handle_irq(struct pt_regs *regs)
 u64 timer_unhandled_irqs(void)
 {
     return unhandled_irq_count;
-}
-
-long do_syscall(struct pt_regs *regs)
-{
-    u64 number = regs->x[8];
-
-    switch (number) {
-    case 0: /* debug write: syscall(0, char) */
-        uart_putc((char)regs->x[0]);
-        return 0;
-    case 1: /* monotonic timer tick counter */
-        return (long)timer_ticks();
-    case 2: /* current CPU id */
-        return (long)(read_mpidr() & 0xff);
-    default:
-        return -1;
-    }
 }
 
 static void dump_registers(const struct pt_regs *regs)

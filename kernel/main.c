@@ -8,6 +8,7 @@
 #include <common/vars.h>
 #include <drivers/uart.h>
 #include <kernel/irq.h>
+#include <kernel/microkernel.h>
 #include <kernel/timer.h>
 #include <mm/mm.h>
 #include <platform/raspi3.h>
@@ -73,7 +74,6 @@ static void kernel_main(u64 boot_arg)
 {
     u32 mask;
     u64 spins = 0;
-    u64 next_heartbeat;
     int test_result;
 
     cpu_status[0] = CPU_ONLINE;
@@ -96,22 +96,10 @@ static void kernel_main(u64 boot_arg)
     }
 
     arch_irq_enable();
-    next_heartbeat = timer_ticks() + TIMER_TICK_HZ;
     kprintf("KERNEL_ALIVE ticks=%lu online=0x%x\n",
             timer_ticks(), atomic_load_acquire_u32(&online_mask));
-    kinfo("ArmDax9OS: entering idle loop (IRQs enabled, WFI)\n");
-
-    for (;;) {
-        u64 now;
-
-        wfi();
-        now = timer_ticks();
-        if (now >= next_heartbeat) {
-            kprintf("KERNEL_ALIVE ticks=%lu online=0x%x\n",
-                    now, atomic_load_acquire_u32(&online_mask));
-            next_heartbeat = now + TIMER_TICK_HZ;
-        }
-    }
+    kinfo("ArmDax9OS: handing control to microkernel scheduler\n");
+    microkernel_start();
 }
 
 void boot_main(u64 boot_arg)

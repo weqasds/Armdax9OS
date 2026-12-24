@@ -141,3 +141,37 @@ DEFINE_VECTOR_HANDLER vec_el0_aarch32_sync, 1, 12
 DEFINE_VECTOR_HANDLER vec_el0_aarch32_irq, 1, 13
 DEFINE_VECTOR_HANDLER vec_el0_aarch32_fiq, 1, 14
 DEFINE_VECTOR_HANDLER vec_el0_aarch32_serror, 1, 15
+
+/*
+ * First entry point for a freshly created user thread. cpu_switch_to sets sp
+ * to the thread's initial pt_regs and returns here from its saved x30.
+ */
+.balign 4
+.global ret_to_user
+.type ret_to_user, %function
+ret_to_user:
+    ldr x0, [sp, #256]
+    msr elr_el1, x0
+    ldr x0, [sp, #264]
+    msr spsr_el1, x0
+    ldr x1, [sp, #248]
+    msr sp_el0, x1
+    ldp x28, x29, [sp, #224]
+    ldr x30, [sp, #240]
+    ldp x26, x27, [sp, #208]
+    ldp x24, x25, [sp, #192]
+    ldp x22, x23, [sp, #176]
+    ldp x20, x21, [sp, #160]
+    ldp x18, x19, [sp, #144]
+    ldp x16, x17, [sp, #128]
+    ldp x14, x15, [sp, #112]
+    ldp x12, x13, [sp, #96]
+    ldp x10, x11, [sp, #80]
+    ldp x8, x9, [sp, #64]
+    ldp x6, x7, [sp, #48]
+    ldp x4, x5, [sp, #32]
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp, #0]
+    add sp, sp, #272
+    eret
+.size ret_to_user, .-ret_to_user

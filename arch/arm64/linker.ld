@@ -6,7 +6,8 @@ KBASE = 0xffff800000000000;
 
 PHDRS
 {
-    boot PT_LOAD FLAGS(7); /* low identity bootstrap: R W X */
+    boot_text PT_LOAD FLAGS(5); /* low identity bootstrap text: R X */
+    boot_data PT_LOAD FLAGS(6); /* low identity bootstrap data/stack: R W */
     text PT_LOAD FLAGS(5); /* high-half kernel text: R X */
     data PT_LOAD FLAGS(6); /* high-half kernel data: R W */
 }
@@ -18,12 +19,12 @@ SECTIONS
 
     .boot.text : {
         KEEP(*(.boot.text))
-    } :boot
+    } :boot_text
 
     . = ALIGN(4096);
     .boot.data : {
         *(.boot.data .boot.data.*)
-    } :boot
+    } :boot_data
 
     . = ALIGN(4096);
     .boot.bss (NOLOAD) : {
@@ -31,7 +32,7 @@ SECTIONS
         *(.boot.bss .boot.bss.*)
         . = ALIGN(16);
         __boot_bss_end = .;
-    } :boot
+    } :boot_data
 
     __boot_end = .;
 

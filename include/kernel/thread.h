@@ -1,0 +1,69 @@
+#pragma once
+
+#include <common/list.h>
+#include <common/types.h>
+#include <kernel/aspace.h>
+#include <kernel/ipc.h>
+#include <kernel/irq.h>
+#include <kernel/object.h>
+#include <kernel/syscall.h>
+
+/* Callee-saved context switched by arch/arm64/sched/context.S. */
+struct cpu_context {
+    u64 x19;
+    u64 x20;
+    u64 x21;
+    u64 x22;
+    u64 x23;
+    u64 x24;
+    u64 x25;
+    u64 x26;
+    u64 x27;
+    u64 x28;
+    u64 x29;
+    u64 x30;
+    u64 sp;
+};
+
+enum thread_state {
+    THREAD_UNUSED = 0,
+    THREAD_RUNNABLE,
+    THREAD_RUNNING,
+    THREAD_BLOCKED,
+    THREAD_ZOMBIE,
+};
+
+struct thread {
+    u64 id;
+    struct cpu_context context;
+    struct aspace *aspace;
+    u64 kstack_base;
+    u64 kstack_top;
+    enum thread_state state;
+    struct list_head run_node;
+    struct list_head wait_node;
+    struct capability caps[CAP_MAX_SLOTS];
+    struct ipc_message ipc_message;
+};
+
+extern char ret_to_user[];
+extern void cpu_switch_to(struct cpu_context *prev, struct cpu_context *next);
+extern volatile u32 online_mask;
+
+void scheduler_init(void);
+void scheduler_start(void);
+struct thread *thread_create_user(u64 entry, u64 arg, struct aspace *aspace);
+void thread_grant_cap(struct thread *thread, unsigned int slot,
+                      struct kobject *object, u32 rights);
+void thread_make_runnable(struct thread *thread);
+void thread_yield(void);
+void thread_exit(void);
+void schedule(void);
+
+static inline struct thread *thread_current(void)
+{
+    u64 value;
+
+    __asm__ volatile("mrs %0, tpidr_el1" : "=r"(value));
+    return (struct thread *)value;
+}

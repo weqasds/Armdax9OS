@@ -1,0 +1,19 @@
+#pragma once
+
+/* User-visible system call numbers (x8). */
+#define SYS_DEBUG_PUTC 1
+#define SYS_YIELD 2
+#define SYS_IPC_SEND 3
+#define SYS_IPC_RECV 4
+#define SYS_THREAD_EXIT 5
+#define SYS_GET_TICKS 6
+
+/* Fixed-size inline message used by the first synchronous IPC ABI. */
+#define IPC_MSG_WORDS 4
+#define IPC_MSG_BYTES (IPC_MSG_WORDS * 8)
+
+/* Small negative kernel return codes returned in x0. */
+#define KERR_INVAL (-1L)
+#define KERR_PERM (-2L)
+#define KERR_EFAULT (-3L)
+#define KERR_NOSYS (-4L)
