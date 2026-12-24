@@ -4,7 +4,7 @@ ArmDax9OS 是一个面向树莓派 3B（BCM2837 / Cortex-A53，AArch64）的**�
 
 ## 当前里程碑
 
-仓库原先的嵌套骨架只有零散头文件和未完成实现，无法构建。当前分支已将源码提升到仓库根目录，并完成三个连续里程碑：
+仓库原先的嵌套骨架只有零散头文件和未完成实现，无法构建。当前分支已将源码提升到仓库根目录，并完成四个连续里程碑：
 
 ### M1 — 内核启动底座
 
@@ -28,6 +28,13 @@ ArmDax9OS 是一个面向树莓派 3B（BCM2837 / Cortex-A53，AArch64）的**�
 - **能力撤销与系统调用扩展**：新增 `SYS_CAP_REVOKE`（清除本线程能力槽，撤销后 IPC 返回 `KERR_PERM`）、`SYS_GET_CPU`、`SYS_DEBUG_WRITE`。用户日志通过内核安全复制 + 串口锁整行输出，多核并发时不会打散字符。
 - **抢占压力测试**：创建 5 个 EL0 线程（一个纯用户态忙等 spinner + 两组独立的 ping/pong 客户端），4 个 CPU 先分到 spinner 和其中一组半任务，第五个线程留在队列中。只有定时器抢占能让排队线程获得 CPU，从而使两组 IPC 都在 spinner 持续运行的情况下完成；日志同时记录任务在 CPU 间迁移以及累计抢占次数。
 
+### M4 — 资源回收与能力引用计数
+
+- **zombie 线程回收**：线程退出后进入 `zombie_list`；在 `scheduler_lock` 保护下切换到下一线程或 idle 后，空闲 CPU 会回收已不在任何 CPU 上运行的 zombie。回收内容包括清空能力槽、递归释放用户地址空间的全部页表页和用户页、释放 8 KiB 内核栈和 TCB，`reaped` 计数在心跳中可见。
+- **对象引用计数**：`kobject_get()/kobject_put()` 与能力槽绑定：授权/复制能力增加引用，撤销能力、线程销毁时减少引用；endpoint 的最后一个引用释放后真正 `kfree`，累计销毁数在心跳 `kobjects` 中可见。
+- **能力复制系统调用**：新增 `SYS_CAP_COPY(dst, src, rights)`，只允许在当前线程能力空间内复制源能力权限的子集。pinger 把 endpoint 能力从槽 1 复制到槽 2，使用槽 2 完成全部 IPC；随后分别撤销槽 1 和槽 2，两次 IPC 调用都必须返回 `KERR_PERM`。
+- **回收验证**：心跳日志同时给出 `preempts`、`reaped`、`kobjects`，最终出现 `reaped=4`（4 个已退出的 IPC 线程）和 `kobjects=2`（两个 endpoint 的最后一个能力引用释放后被销毁）。
+
 更完整的设计说明见 [docs/microkernel.md](docs/microkernel.md)。
 
 ## 目录结构
@@ -50,7 +57,7 @@ scripts/          构建、QEMU 启动与启动冒烟测试
 2. CPU0 打开 MMU 后跳转到高半区 `kernel_entry_high`，清零高半区 BSS 并进入 C 内核；低地址引导代码与引导页表留在 `.boot.*` 段。
 3. 高半区内核初始化 PL011、伙伴系统、slab、通用定时器和从核。原始 `kernel8.img` 通过固件 spin table 进入低地址引导路径，ELF 路径则由 QEMU 直接启动四核。
 4. `scheduler_init()` 为四个 CPU 建立 idle 上下文；从核上线后初始化各自的本地定时器，并在 `scheduler_ready` 上等待。CPU0 完成启动自检后，`kernel/microkernel.c` 建立两个 endpoint、五个用户地址空间和五个 EL0 线程，写入本地能力槽。
-5. `scheduler_start()` 发布就绪标志，四个 CPU 同时从全局 runqueue 取任务并进入 EL0；每个 CPU 的定时器 tick 触发时间片轮转。IPC 对阻塞/唤醒后继续运行，任务退出后其 CPU 回到各自的 idle 循环打印心跳；忙等 spinner 则继续被时间片抢占。
+5. `scheduler_start()` 发布就绪标志，四个 CPU 同时从全局 runqueue 取任务并进入 EL0；每个 CPU 的定时器 tick 触发时间片轮转。IPC 对阻塞/唤醒后继续运行，任务退出后进入 zombie 列表，由空闲 CPU 在调度器锁内回收其页表、物理页、内核栈、TCB 和能力引用；忙等 spinner 则继续被时间片抢占，其余 CPU 打印心跳。
 
 ## 构建与运行
 
@@ -90,15 +97,16 @@ microkernel: 2 endpoints, 5 user threads, entering EL0 scheduler
 [user] pair B pinger online cpu=...
 USER_IPC_TEST: PASS pair=A cpu=...
 USER_IPC_TEST: PASS pair=B cpu=...
+microkernel: reaped ... zombie threads (total=4)
 microkernel: CPU... entering idle loop
-KERNEL_ALIVE ticks=... cpu=... preempts=... online=0xf
+KERNEL_ALIVE ticks=... cpu=... preempts=... reaped=4 kobjects=2 online=0xf
 ```
 
-当前在 Ubuntu 24.04 开发容器（GCC 13.3、QEMU 8.2.2）中从干净目录编译；`scripts/test-boot.sh` 输出 `BOOT_TEST: PASS`。启动自检覆盖：伙伴系统多阶分配与合并、10 种大小的 `kmalloc/kfree` 读写校验、每 CPU 定时器 IRQ、四核上线、两组 EL0 同步 IPC、能力撤销后的访问拒绝，以及心跳中的非零 `preempts` 计数。
+当前在 Ubuntu 24.04 开发容器（GCC 13.3、QEMU 8.2.2）中从干净目录编译；`scripts/test-boot.sh` 输出 `BOOT_TEST: PASS`。启动自检覆盖：伙伴系统多阶分配与合并、10 种大小的 `kmalloc/kfree` 读写校验、每 CPU 定时器 IRQ、四核上线、两组 EL0 同步 IPC、能力复制与撤销后的访问拒绝，以及心跳中的非零 `preempts`、`reaped=4`、`kobjects=2`。
 
 ## 下一步方向
 
-- 实现对象引用计数和 zombie 线程/地址空间/页表回收，补充每 CPU runqueue 以降低全局调度锁竞争；
-- 增加能力空间复制/授权与线程创建/销毁/等待等系统调用，让首用户态服务能够派生 worker；
+- 增加线程创建/等待/销毁等系统调用，让首用户态服务能够派生 worker，并支持向其他线程槽位授权能力；
+- 补充每 CPU runqueue、核间 IPI 唤醒，降低全局调度锁和定时器轮询带来的延迟；
 - 将 UART、块设备等从内核引导控制台迁出为用户态服务进程，通过 IPC 提供；
 - 完善用户态 fault 处理、等待队列超时与 IPC 取消，随后再引入 ELF 加载器和文件系统服务。
