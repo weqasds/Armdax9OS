@@ -42,8 +42,8 @@ static bool test_page_allocator(void)
             break;
         }
     }
-    kfree(single);
-    kfree(block);
+    free_pages(block, block_order);
+    free_pages(single, 0);
 
     mm_get_stats(&after);
     if (after.free_pages != before.free_pages) {

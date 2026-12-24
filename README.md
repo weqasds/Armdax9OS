@@ -55,6 +55,8 @@ docker run --rm -v "$PWD:/workspace" -w /workspace armdax9os-kernel-dev:latest \
 启动成功后串口日志应包含：
 
 ```text
+smp: 4/4 CPUs online, mask=0xf
+[TEST] timer: PASS (...)
 KERNEL_SELF_TEST: PASS
 ArmDax9OS: entering idle loop
 KERNEL_ALIVE: ticks=...

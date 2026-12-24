@@ -77,6 +77,7 @@ int vkprintf(const char *fmt, va_list args)
         bool zero_pad = false;
         int width = 0;
         unsigned int long_count = 0;
+        bool size_modifier = false;
         char spec;
 
         if (*fmt != '%') {
@@ -110,7 +111,7 @@ int vkprintf(const char *fmt, va_list args)
             fmt++;
         }
         if (*fmt == 'z') {
-            long_count++;
+            size_modifier = true;
             fmt++;
         }
 
@@ -161,6 +162,8 @@ int vkprintf(const char *fmt, va_list args)
 
             if (long_count > 0) {
                 value = va_arg(args, s64);
+            } else if (size_modifier) {
+                value = (s32)va_arg(args, size_t);
             } else {
                 value = (s32)va_arg(args, int);
             }
@@ -179,6 +182,8 @@ int vkprintf(const char *fmt, va_list args)
 
             if (long_count > 0) {
                 value = va_arg(args, u64);
+            } else if (size_modifier) {
+                value = va_arg(args, size_t);
             } else {
                 value = va_arg(args, u32);
             }

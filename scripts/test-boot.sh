@@ -29,6 +29,8 @@ if [ "${status}" -ne 0 ] && [ "${status}" -ne 124 ]; then
 fi
 
 grep -q "KERNEL_SELF_TEST: PASS" "${LOG}"
+grep -Fq "[TEST] timer: PASS" "${LOG}"
+grep -q "smp: 4/4 CPUs online" "${LOG}"
 grep -q "entering idle loop" "${LOG}"
 grep -q "KERNEL_ALIVE" "${LOG}"
 echo "BOOT_TEST: PASS"
