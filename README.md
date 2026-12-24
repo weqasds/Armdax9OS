@@ -4,7 +4,7 @@ ArmDax9OS 是一个面向树莓派 3B（BCM2837 / Cortex-A53，AArch64）的**�
 
 ## 当前里程碑
 
-仓库原先的嵌套骨架只有零散头文件和未完成实现，无法构建。当前分支已将源码提升到仓库根目录，并完成两个连续里程碑：
+仓库原先的嵌套骨架只有零散头文件和未完成实现，无法构建。当前分支已将源码提升到仓库根目录，并完成三个连续里程碑：
 
 ### M1 — 内核启动底座
 
@@ -16,10 +16,17 @@ ArmDax9OS 是一个面向树莓派 3B（BCM2837 / Cortex-A53，AArch64）的**�
 
 - **独立用户地址空间**：`kernel/aspace.c` 为每个任务建立独立的 4 KiB 页表，将嵌入式用户镜像映射为 EL0 只读可执行页，用户栈映射为 EL0 读写不可执行页。
 - **内核对象与能力表**：`include/kernel/object.h` 定义对象类型和本地能力槽；系统调用只能通过能力槽索引和权限位访问 endpoint，不能直接传入内核对象地址。
-- **线程与上下文切换**：`kernel/thread.c` 和 `arch/arm64/sched/context.S` 实现每线程 8 KiB 内核栈、初始 `pt_regs` 用户帧、协作式调度、阻塞与唤醒；当前由 CPU0 运行用户线程，CPU1-3 在线待命。
+- **线程与上下文切换**：`kernel/thread.c` 和 `arch/arm64/sched/context.S` 实现每线程 8 KiB 内核栈、初始 `pt_regs` 用户帧、阻塞与唤醒；M2 阶段先由 CPU0 运行用户线程。
 - **同步 IPC**：`kernel/ipc.c` 实现 endpoint 的发送/接收等待队列和固定 4 字消息的同步会合传输；发送方与接收方互相阻塞/唤醒，内核用页表遍历安全复制用户缓冲区。
 - **最小系统调用**：`SYS_DEBUG_PUTC`、`SYS_YIELD`、`SYS_IPC_SEND`、`SYS_IPC_RECV`、`SYS_THREAD_EXIT`、`SYS_GET_TICKS`。
 - **EL0 用户程序**：`user/` 编译为固定地址 `0x20000000` 的用户镜像，嵌入内核后创建两个用户任务，通过同一 endpoint 能力槽完成 4 轮 ping/pong；并验证空能力槽会被拒绝。
+
+### M3 — 多核抢占调度与能力撤销
+
+- **四核 EL0 调度**：每 CPU 拥有独立 idle 上下文和定时器中断，四个 CPU 共享受 `scheduler_lock` 保护的全局 runqueue；调度器在上下文切换期间持有该锁，由恢复/新线程在进入用户态前释放，避免唤醒与切换的竞态。
+- **时间片抢占**：每个 CPU 的通用定时器按 100 Hz 触发，中断返回 EL0 前检查 `need_resched`，将当前线程放回队列尾部并切换到下一线程；用户态死循环无法独占 CPU。
+- **能力撤销与系统调用扩展**：新增 `SYS_CAP_REVOKE`（清除本线程能力槽，撤销后 IPC 返回 `KERR_PERM`）、`SYS_GET_CPU`、`SYS_DEBUG_WRITE`。用户日志通过内核安全复制 + 串口锁整行输出，多核并发时不会打散字符。
+- **抢占压力测试**：创建 5 个 EL0 线程（一个纯用户态忙等 spinner + 两组独立的 ping/pong 客户端），4 个 CPU 先分到 spinner 和其中一组半任务，第五个线程留在队列中。只有定时器抢占能让排队线程获得 CPU，从而使两组 IPC 都在 spinner 持续运行的情况下完成；日志同时记录任务在 CPU 间迁移以及累计抢占次数。
 
 更完整的设计说明见 [docs/microkernel.md](docs/microkernel.md)。
 
@@ -42,8 +49,8 @@ scripts/          构建、QEMU 启动与启动冒烟测试
 1. 低地址 `_start` 在 EL1 选择独立的低地址引导栈，CPU0 建立低地址恒等表、内核高半区表和本地 IRQ 外设映射。
 2. CPU0 打开 MMU 后跳转到高半区 `kernel_entry_high`，清零高半区 BSS 并进入 C 内核；低地址引导代码与引导页表留在 `.boot.*` 段。
 3. 高半区内核初始化 PL011、伙伴系统、slab、通用定时器和从核。原始 `kernel8.img` 通过固件 spin table 进入低地址引导路径，ELF 路径则由 QEMU 直接启动四核。
-4. 启动自检通过后，`kernel/microkernel.c` 建立 endpoint、两个用户地址空间和两个 EL0 线程，写入本地能力槽，随后从 `ret_to_user` 进入 EL0。
-5. 两个用户任务通过 `svc #0` 进入内核，完成同步 IPC 后退出；没有可运行线程时 CPU0 在微内核调度器内进入 WFI 空闲循环，定时器中断继续驱动心跳。
+4. `scheduler_init()` 为四个 CPU 建立 idle 上下文；从核上线后初始化各自的本地定时器，并在 `scheduler_ready` 上等待。CPU0 完成启动自检后，`kernel/microkernel.c` 建立两个 endpoint、五个用户地址空间和五个 EL0 线程，写入本地能力槽。
+5. `scheduler_start()` 发布就绪标志，四个 CPU 同时从全局 runqueue 取任务并进入 EL0；每个 CPU 的定时器 tick 触发时间片轮转。IPC 对阻塞/唤醒后继续运行，任务退出后其 CPU 回到各自的 idle 循环打印心跳；忙等 spinner 则继续被时间片抢占。
 
 ## 构建与运行
 
@@ -67,7 +74,7 @@ docker run --rm -v "$PWD:/workspace" -w /workspace armdax9os-kernel-dev:latest \
 ./scripts/run-qemu.sh
 ```
 
-产物位于 `build/kernel8.elf`、`build/kernel8.img`、`build/user_init.elf`、`build/user_init.bin` 与 `build/kernel8.map`。`kernel8.elf` 与 `kernel8.img` 均通过 QEMU `-kernel` 四核启动验证；`kernel8.img` 通过固件 spin table 唤醒从核，用户态调度仍只在 CPU0 上进行。
+产物位于 `build/kernel8.elf`、`build/kernel8.img`、`build/user_init.elf`、`build/user_init.bin` 与 `build/kernel8.map`。`kernel8.elf` 与 `kernel8.img` 均通过 QEMU `-kernel` 四核启动验证；`kernel8.img` 通过固件 spin table 唤醒从核，四个 CPU 都参与 EL0 调度和定时器抢占。
 
 ## 验证标志
 
@@ -77,19 +84,21 @@ docker run --rm -v "$PWD:/workspace" -w /workspace armdax9os-kernel-dev:latest \
 smp: 4/4 CPUs online, mask=0xf
 [TEST] timer: PASS (...)
 KERNEL_SELF_TEST: PASS
-microkernel: entering EL0 scheduler
-[user] pinger online
-[user] ponger online
-USER_IPC_TEST: PASS (4 round trips)
-microkernel: no runnable threads, entering idle loop
-KERNEL_ALIVE ticks=...
+microkernel: 2 endpoints, 5 user threads, entering EL0 scheduler
+[user] spinner online cpu=...
+[user] pair A pinger online cpu=...
+[user] pair B pinger online cpu=...
+USER_IPC_TEST: PASS pair=A cpu=...
+USER_IPC_TEST: PASS pair=B cpu=...
+microkernel: CPU... entering idle loop
+KERNEL_ALIVE ticks=... cpu=... preempts=... online=0xf
 ```
 
-当前在 Ubuntu 24.04 开发容器（GCC 13.3、QEMU 8.2.2）中从干净目录编译；`scripts/test-boot.sh` 输出 `BOOT_TEST: PASS`。启动自检覆盖：伙伴系统多阶分配与合并、10 种大小的 `kmalloc/kfree` 读写校验、通用定时器 IRQ、四核上线，以及两个 EL0 任务之间的同步 IPC 和无效能力槽拒绝。
+当前在 Ubuntu 24.04 开发容器（GCC 13.3、QEMU 8.2.2）中从干净目录编译；`scripts/test-boot.sh` 输出 `BOOT_TEST: PASS`。启动自检覆盖：伙伴系统多阶分配与合并、10 种大小的 `kmalloc/kfree` 读写校验、每 CPU 定时器 IRQ、四核上线、两组 EL0 同步 IPC、能力撤销后的访问拒绝，以及心跳中的非零 `preempts` 计数。
 
 ## 下一步方向
 
-- 接上按需抢占调度与多核每 CPU runqueue/当前线程，补齐对象引用计数和任务/地址空间回收；
-- 增加能力空间构造/复制/撤销和线程创建/销毁等系统调用，让首用户态服务能够派生 worker；
+- 实现对象引用计数和 zombie 线程/地址空间/页表回收，补充每 CPU runqueue 以降低全局调度锁竞争；
+- 增加能力空间复制/授权与线程创建/销毁/等待等系统调用，让首用户态服务能够派生 worker；
 - 将 UART、块设备等从内核引导控制台迁出为用户态服务进程，通过 IPC 提供；
 - 完善用户态 fault 处理、等待队列超时与 IPC 取消，随后再引入 ELF 加载器和文件系统服务。

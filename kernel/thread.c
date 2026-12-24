@@ -14,6 +14,7 @@ struct cpu_local cpu_locals[PLAT_CPU_NUM];
 static struct list_head runqueue;
 static u64 next_thread_id;
 static volatile u32 scheduler_ready;
+static volatile u64 preempt_count;
 
 static u32 current_cpu_id(void)
 {
@@ -49,6 +50,7 @@ void scheduler_init(void)
     init_list_head(&runqueue);
     next_thread_id = 1;
     scheduler_ready = 0;
+    preempt_count = 0;
 
     for (u32 cpu = 0; cpu < PLAT_CPU_NUM; cpu++) {
         struct thread *idle = kzalloc(sizeof(*idle));
@@ -213,9 +215,10 @@ static void scheduler_idle_loop(u32 cpu)
             kinfo("microkernel: CPU%u entering idle loop\n", cpu);
         }
         if (timer_ticks() >= local->next_heartbeat_tick) {
-            local->next_heartbeat_tick = timer_ticks() + TIMER_TICK_HZ;
-            kprintf("KERNEL_ALIVE ticks=%lu cpu=%u online=0x%x\n",
+            local->next_heartbeat_tick = timer_ticks() + TIMER_TICK_HZ * 3;
+            kprintf("KERNEL_ALIVE ticks=%lu cpu=%u preempts=%lu online=0x%x\n",
                     timer_ticks(), cpu,
+                    atomic_load_acquire_u64(&preempt_count),
                     atomic_load_acquire_u32(&online_mask));
         }
         wfi();
@@ -314,5 +317,6 @@ void scheduler_preempt_from_irq(void)
         return;
     }
     runqueue_push_locked(current);
+    atomic_fetch_add_u64(&preempt_count, 1);
     schedule_locked(flags);
 }
