@@ -26,3 +26,8 @@
 #define PL011_BAUD_RATE 115200UL
 
 #define RASPI3_GPFSEL1 (RASPI3_PERIPHERAL_BASE + 0x200004)
+
+/* Firmware spin-table slots inspected by the boot stub on secondary cores. */
+#define RASPI3_SPIN_TABLE_CPU1 0xe0UL
+#define RASPI3_SPIN_TABLE_CPU2 0xe8UL
+#define RASPI3_SPIN_TABLE_CPU3 0xf0UL

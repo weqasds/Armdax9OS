@@ -17,6 +17,7 @@
 
 extern char __image_start[];
 extern char __image_end[];
+extern char _start[];
 extern volatile u32 secondary_go;
 extern int kernel_self_test(void);
 
@@ -25,6 +26,24 @@ volatile u32 cpu_status[PLAT_CPU_NUM];
 
 static void smp_release_secondaries(void)
 {
+    u64 secondary_entry = (u64)(uintptr_t)_start;
+
+    /*
+     * Raw kernel images are launched through the firmware/boot-stub, which
+     * holds CPU1-3 in a spin table. Publish the physical entry address and
+     * clean it to the point of coherency so those cores can enter _start.
+     * With an ELF image QEMU starts all cores directly; these writes are
+     * harmless scratch RAM in that path.
+     */
+    mmio_write64(RASPI3_SPIN_TABLE_CPU1, secondary_entry);
+    mmio_write64(RASPI3_SPIN_TABLE_CPU2, secondary_entry);
+    mmio_write64(RASPI3_SPIN_TABLE_CPU3, secondary_entry);
+    __asm__ volatile("dc cvac, %0" :: "r"((u64)RASPI3_SPIN_TABLE_CPU1) : "memory");
+    __asm__ volatile("dc cvac, %0" :: "r"((u64)RASPI3_SPIN_TABLE_CPU2) : "memory");
+    __asm__ volatile("dc cvac, %0" :: "r"((u64)RASPI3_SPIN_TABLE_CPU3) : "memory");
+    dsb_sy();
+    sev();
+
     dsb_ishst();
     atomic_store_release_u32(&secondary_go, 1);
     sev();
