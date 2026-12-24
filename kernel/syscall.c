@@ -37,26 +37,6 @@ long do_syscall(struct pt_regs *regs)
     }
 
     switch (regs->x[8]) {
-    case SYS_DEBUG_PUTC: {
-        char ch = (char)(regs->x[0] & 0xff);
-
-        console_write(&ch, 1);
-        return 0;
-    }
-    case SYS_DEBUG_WRITE: {
-        char buffer[128];
-        u64 length = regs->x[1];
-
-        if (length > sizeof(buffer)) {
-            return KERR_INVAL;
-        }
-        if (copy_from_user(thread->aspace, buffer, regs->x[0],
-                           (size_t)length) != 0) {
-            return KERR_EFAULT;
-        }
-        console_write(buffer, (size_t)length);
-        return 0;
-    }
     case SYS_YIELD:
         thread_yield();
         return 0;
@@ -125,6 +105,30 @@ long do_syscall(struct pt_regs *regs)
                          sizeof(exit_code)) != 0) {
             return KERR_EFAULT;
         }
+        return 0;
+    }
+    case SYS_CONSOLE_WRITE: {
+        struct capability *cap;
+        char buffer[256];
+        u64 slot = regs->x[0];
+        u64 length = regs->x[2];
+
+        if (slot >= CAP_MAX_SLOTS) {
+            return KERR_INVAL;
+        }
+        cap = &thread->caps[slot];
+        if (cap->object == NULL || cap->object->type != KOBJ_CONSOLE ||
+            (cap->rights & CAP_RIGHT_CONSOLE) == 0) {
+            return KERR_PERM;
+        }
+        if (length > sizeof(buffer)) {
+            return KERR_INVAL;
+        }
+        if (copy_from_user(thread->aspace, buffer, regs->x[1],
+                           (size_t)length) != 0) {
+            return KERR_EFAULT;
+        }
+        console_write(buffer, (size_t)length);
         return 0;
     }
     default:

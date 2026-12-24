@@ -32,6 +32,10 @@ void kobject_put(struct kobject *object)
         atomic_fetch_add_u64(&kobject_destroyed, 1);
         break;
     }
+    case KOBJ_CONSOLE:
+        kfree(object);
+        atomic_fetch_add_u64(&kobject_destroyed, 1);
+        break;
     default:
         BUG("cannot destroy kobject type %u", (u32)object->type);
     }

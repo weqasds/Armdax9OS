@@ -14,6 +14,10 @@ struct kobject {
     u32 refcount;
 };
 
+struct console_object {
+    struct kobject object;
+};
+
 #define CAP_MAX_SLOTS 16
 #define CAP_RIGHT_SEND (1U << 0)
 #define CAP_RIGHT_RECV (1U << 1)
