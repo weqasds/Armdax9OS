@@ -1,19 +1,18 @@
 {
     "configurations": [
         {
-            "name": "ARM GCC",
-            "compilerPath": "/home/weqasds/gcc-arm-none-eabi-12.4/bin/arm-none-eabi-gcc",
+            "name": "AArch64 bare-metal GCC",
+            "compilerPath": "/usr/bin/aarch64-linux-gnu-gcc",
             "includePath": [
                 "${default}",
-                "${workspaceFolder}/ArmDax9OS/**"
+                "${workspaceFolder}/include"
             ],
             "intelliSenseMode": "${default}",
             "cStandard": "c17",
             "cppStandard": "gnu++17",
             "defines": [
                 "__ARM_ARCH=8",
-                "__GNUC__",
-                "CONFIG_LOAD_OFFSET"
+                "__GNUC__"
             ]
         }
     ],

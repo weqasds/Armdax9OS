@@ -1,0 +1,10 @@
+.git
+build
+out
+src
+documentation
+docs
+*.pdf
+*.xz
+*.o
+*.log

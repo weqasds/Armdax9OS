@@ -1,0 +1,7 @@
+    .section .rodata.user_image, "a"
+    .balign 4096
+    .global user_image_start
+    .global user_image_end
+user_image_start:
+    .incbin "@USER_IMAGE_ELF@"
+user_image_end:
