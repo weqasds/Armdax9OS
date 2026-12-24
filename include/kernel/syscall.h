@@ -1,7 +1,6 @@
 #pragma once
 
 /* User-visible system call numbers (x8). */
-#define SYS_DEBUG_PUTC 1
 #define SYS_YIELD 2
 #define SYS_IPC_SEND 3
 #define SYS_IPC_RECV 4
@@ -9,7 +8,6 @@
 #define SYS_GET_TICKS 6
 #define SYS_CAP_REVOKE 7
 #define SYS_GET_CPU 8
-#define SYS_DEBUG_WRITE 9
 #define SYS_CAP_COPY 10
 #define SYS_ENDPOINT_CREATE 11
 #define SYS_CAP_GRANT 12

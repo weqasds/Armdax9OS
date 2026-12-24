@@ -12,7 +12,6 @@ struct aspace {
     vaddr_t entry;
 };
 
-int aspace_create_user(struct aspace **out, const void *image, size_t image_size);
 int aspace_create_from_elf(struct aspace **out, const void *image, size_t image_size);
 int aspace_clone_user(const struct aspace *source, struct aspace **out);
 void aspace_destroy(struct aspace *as);

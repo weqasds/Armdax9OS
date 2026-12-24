@@ -102,61 +102,6 @@ static int map_user_page(struct aspace *as, vaddr_t va, paddr_t pa, u64 flags)
     return 0;
 }
 
-int aspace_create_user(struct aspace **out, const void *image, size_t image_size)
-{
-    struct aspace *as;
-    void *root;
-    void *stack;
-
-    if (out == NULL || image == NULL || image_size == 0) {
-        return -1;
-    }
-
-    as = kzalloc(sizeof(*as));
-    if (as == NULL) {
-        return -1;
-    }
-    root = alloc_pages(0);
-    if (root == NULL) {
-        kfree(as);
-        return -1;
-    }
-    memset(root, 0, PAGE_SIZE);
-    as->ttbr0 = virt_to_phys(root);
-    as->entry = USER_IMAGE_BASE;
-
-    for (size_t offset = 0; offset < image_size; offset += PAGE_SIZE) {
-        void *frame = alloc_pages(0);
-        size_t chunk = image_size - offset;
-
-        if (frame == NULL) {
-            return -1;
-        }
-        if (chunk > PAGE_SIZE) {
-            chunk = PAGE_SIZE;
-        }
-        memset(frame, 0, PAGE_SIZE);
-        memcpy(frame, (const u8 *)image + offset, chunk);
-        if (map_user_page(as, USER_IMAGE_BASE + offset,
-                          virt_to_phys(frame), USER_CODE_FLAGS) != 0) {
-            return -1;
-        }
-    }
-
-    stack = alloc_pages(0);
-    if (stack == NULL) {
-        return -1;
-    }
-    memset(stack, 0, PAGE_SIZE);
-    if (map_user_page(as, USER_STACK_BASE, virt_to_phys(stack),
-                      USER_STACK_FLAGS) != 0) {
-        return -1;
-    }
-
-    *out = as;
-    return 0;
-}
-
 static u64 elf_segment_flags(u32 flags)
 {
     u64 page_flags;

@@ -498,7 +498,11 @@ long thread_cap_grant(struct thread *caller, u64 target_tid, u64 src_slot,
 
     flags = spin_lock_irqsave(&scheduler_lock);
     target = find_child_locked(caller, target_tid);
-    if (target == NULL || target->state == THREAD_ZOMBIE) {
+    /*
+     * Parent-scoped delegation is only allowed before the child starts.
+     * Once running, a thread exclusively owns mutations of its own CSpace.
+     */
+    if (target == NULL || target->state != THREAD_SUSPENDED) {
         spin_unlock_irqrestore(&scheduler_lock, flags);
         return KERR_INVAL;
     }
