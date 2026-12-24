@@ -1,3 +1,4 @@
+#include <arch/arm64/mmu.h>
 #include <arch/arm64/system.h>
 #include <common/kprintf.h>
 #include <common/macro.h>
@@ -10,7 +11,7 @@ static u64 timer_clock_hz;
 
 void timer_init(void)
 {
-    u64 control_address = RASPI3_LOCAL_TIMER_CNTL(0);
+    u64 control_address = (u64)phys_to_virt(RASPI3_LOCAL_TIMER_CNTL(0));
     u32 control;
 
     timer_clock_hz = read_cntfrq();

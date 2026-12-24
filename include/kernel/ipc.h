@@ -5,10 +5,6 @@
 #include <kernel/object.h>
 #include <kernel/syscall.h>
 
-#ifndef PAGE_SIZE
-#define PAGE_SIZE 0x1000UL
-#endif
-
 struct thread;
 
 struct ipc_message {

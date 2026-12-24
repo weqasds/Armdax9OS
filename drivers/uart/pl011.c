@@ -1,16 +1,22 @@
+#include <arch/arm64/mmu.h>
 #include <arch/arm64/system.h>
 #include <common/macro.h>
 #include <drivers/uart.h>
 #include <platform/raspi3.h>
 
-#define UART_DR (RASPI3_PL011_BASE + 0x00)
-#define UART_FR (RASPI3_PL011_BASE + 0x18)
-#define UART_IBRD (RASPI3_PL011_BASE + 0x24)
-#define UART_FBRD (RASPI3_PL011_BASE + 0x28)
-#define UART_LCRH (RASPI3_PL011_BASE + 0x2c)
-#define UART_CR (RASPI3_PL011_BASE + 0x30)
-#define UART_IMSC (RASPI3_PL011_BASE + 0x38)
-#define UART_ICR (RASPI3_PL011_BASE + 0x44)
+/*
+ * Once a user address space owns TTBR0, kernel drivers must reach MMIO
+ * through the high-half direct map rather than the low physical alias.
+ */
+#define UART_DR (KBASE + RASPI3_PL011_BASE + 0x00)
+#define UART_FR (KBASE + RASPI3_PL011_BASE + 0x18)
+#define UART_IBRD (KBASE + RASPI3_PL011_BASE + 0x24)
+#define UART_FBRD (KBASE + RASPI3_PL011_BASE + 0x28)
+#define UART_LCRH (KBASE + RASPI3_PL011_BASE + 0x2c)
+#define UART_CR (KBASE + RASPI3_PL011_BASE + 0x30)
+#define UART_IMSC (KBASE + RASPI3_PL011_BASE + 0x38)
+#define UART_ICR (KBASE + RASPI3_PL011_BASE + 0x44)
+#define GPIO_FSEL1 (KBASE + RASPI3_GPFSEL1)
 
 #define UART_FR_BUSY (1U << 3)
 #define UART_FR_RXFE (1U << 4)
@@ -25,7 +31,7 @@ static void putc_raw(char ch)
 
 void uart_init(void)
 {
-    u32 selector = mmio_read32(RASPI3_GPFSEL1);
+    u32 selector = mmio_read32(GPIO_FSEL1);
     u32 integer_divisor = (u32)(PL011_CLOCK_HZ / (16UL * PL011_BAUD_RATE));
     u32 fractional_divisor =
         (u32)(((PL011_CLOCK_HZ % (16UL * PL011_BAUD_RATE)) * 64UL +
@@ -36,7 +42,7 @@ void uart_init(void)
 
     selector &= ~((7U << 12) | (7U << 15));
     selector |= (4U << 12) | (4U << 15); /* GPIO14/15 ALT0 = PL011 TXD/RXD */
-    mmio_write32(RASPI3_GPFSEL1, selector);
+    mmio_write32(GPIO_FSEL1, selector);
 
     mmio_write32(UART_ICR, 0x7ff);
     mmio_write32(UART_IBRD, integer_divisor);

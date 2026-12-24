@@ -1,3 +1,4 @@
+#include <arch/arm64/mmu.h>
 #include <arch/arm64/system.h>
 #include <common/kprintf.h>
 #include <common/macro.h>
@@ -16,7 +17,7 @@ void install_exception_vectors(void)
 void handle_irq(struct pt_regs *regs)
 {
     u32 cpu = (u32)(read_mpidr() & 0xff);
-    u64 source_address = RASPI3_LOCAL_IRQ_SOURCE(cpu);
+    u64 source_address = (u64)phys_to_virt(RASPI3_LOCAL_IRQ_SOURCE(cpu));
     u32 source = mmio_read32(source_address);
 
     (void)regs;
