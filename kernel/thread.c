@@ -115,15 +115,6 @@ static void thread_destroy_locked(struct thread *thread)
 
     BUG_ON(thread == NULL);
     BUG_ON(thread_current() == thread);
-    if (thread->id <= 3 && thread->aspace != NULL) {
-        paddr_t pa = aspace_translate(thread->aspace, 0x20001000UL);
-
-        if (pa != 0) {
-            u64 *w = (u64 *)phys_to_virt(pa);
-            kprintf("[DBG] tid=%lu rodata=%016lx %016lx %016lx %016lx\n",
-                    thread->id, w[0], w[1], w[2], w[9]);
-        }
-    }
 
     list_del_init(&thread->all_node);
     list_del_init(&thread->zombie_node);

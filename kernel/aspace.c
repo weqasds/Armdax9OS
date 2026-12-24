@@ -418,8 +418,9 @@ static int copy_user_to_kernel(const struct aspace *as, void *dst,
                                vaddr_t user_src, size_t len, bool to_kernel)
 {
     u8 *kernel = (u8 *)dst;
-    vaddr_t limit = to_kernel ? USER_STACK_TOP : USER_STACK_TOP;
-    vaddr_t lower = to_kernel ? USER_STACK_BASE : USER_IMAGE_BASE;
+    vaddr_t limit = USER_STACK_TOP;
+    /* Reads may come from image or stack; writes are restricted to the stack. */
+    vaddr_t lower = to_kernel ? USER_IMAGE_BASE : USER_STACK_BASE;
 
     if (len == 0) {
         return 0;
