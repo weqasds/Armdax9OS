@@ -10,6 +10,7 @@ typedef long long s64;
 #define PING_MAGIC 0x50494e47ULL
 #define PONG_MAGIC 0x504f4e47ULL
 #define ROUND_TRIPS 4ULL
+#define KERR_PERM (-2LL)
 
 static inline s64 syscall1(u64 number, u64 arg0)
 {
@@ -44,8 +45,13 @@ static void debug_puts(const char *text)
 static void task_ping(void)
 {
     u64 ok = 1;
+    u64 probe[4] = { 0, 0, 0, 0 };
 
     debug_puts("[user] pinger online\n");
+    /* Slot 7 is not populated: the kernel must reject this capability handle. */
+    if (syscall2(SYS_IPC_SEND, 7, (u64)probe) != KERR_PERM) {
+        ok = 0;
+    }
     for (u64 sequence = 0; sequence < ROUND_TRIPS; sequence++) {
         u64 request[4] = { PING_MAGIC, sequence, 0, 0 };
         u64 reply[4] = { 0, 0, 0, 0 };

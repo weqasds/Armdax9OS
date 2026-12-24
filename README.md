@@ -1,30 +1,49 @@
 # ArmDax9OS
 
-面向树莓派 3B（BCM2837 / Cortex-A53，AArch64）的宏内核教学项目，目前以 QEMU `raspi3b` 为验证平台。
+ArmDax9OS 是一个面向树莓派 3B（BCM2837 / Cortex-A53，AArch64）的**微内核**教学项目，目前以 QEMU `raspi3b` 为验证平台。内核只保留地址空间、线程调度、同步 IPC、能力和少量引导/时间基础设施；文件系统、设备服务和系统策略计划放到用户态服务中。
 
 ## 当前里程碑
 
-仓库原先的嵌套骨架只有零散头文件、未完成实现和空的 CMake 文件，无法构建。当前分支已把源码提升到仓库根目录，并按职责重新组织：
+仓库原先的嵌套骨架只有零散头文件和未完成实现，无法构建。当前分支已将源码提升到仓库根目录，并完成两个连续里程碑：
+
+### M1 — 内核启动底座
+
+- 低地址 `0x80000` 引导、EL1 切换、低地址恒等映射与高半区 `0xffff800000000000` 直映射。
+- 高半区内核执行：用户态接管 `TTBR0` 后内核只通过 `TTBR1` 访问代码、数据和 MMIO。
+- 伙伴系统、slab、PL011 引导控制台、异常向量与转储、通用定时器 IRQ、四核 SMP 上线。
+
+### M2 — 微内核核心第一版
+
+- **独立用户地址空间**：`kernel/aspace.c` 为每个任务建立独立的 4 KiB 页表，将嵌入式用户镜像映射为 EL0 只读可执行页，用户栈映射为 EL0 读写不可执行页。
+- **内核对象与能力表**：`include/kernel/object.h` 定义对象类型和本地能力槽；系统调用只能通过能力槽索引和权限位访问 endpoint，不能直接传入内核对象地址。
+- **线程与上下文切换**：`kernel/thread.c` 和 `arch/arm64/sched/context.S` 实现每线程 8 KiB 内核栈、初始 `pt_regs` 用户帧、协作式调度、阻塞与唤醒；当前由 CPU0 运行用户线程，CPU1-3 在线待命。
+- **同步 IPC**：`kernel/ipc.c` 实现 endpoint 的发送/接收等待队列和固定 4 字消息的同步会合传输；发送方与接收方互相阻塞/唤醒，内核用页表遍历安全复制用户缓冲区。
+- **最小系统调用**：`SYS_DEBUG_PUTC`、`SYS_YIELD`、`SYS_IPC_SEND`、`SYS_IPC_RECV`、`SYS_THREAD_EXIT`、`SYS_GET_TICKS`。
+- **EL0 用户程序**：`user/` 编译为固定地址 `0x20000000` 的用户镜像，嵌入内核后创建两个用户任务，通过同一 endpoint 能力槽完成 4 轮 ping/pong；并验证空能力槽会被拒绝。
+
+更完整的设计说明见 [docs/microkernel.md](docs/microkernel.md)。
+
+## 目录结构
 
 ```text
-arch/arm64/       启动、异常向量、MMU、内存拷贝、自旋锁、定时器
-drivers/uart/     PL011 串口驱动
-kernel/           内核入口、日志、崩溃诊断、伙伴系统、slab、启动自检
-include/          公共内核头文件和架构头文件
+arch/arm64/       低地址引导、高半区入口、异常向量、页表、上下文切换、自旋锁、定时器
+drivers/uart/     PL011 引导控制台（内核早期诊断设施）
+kernel/           主入口、日志、panic、伙伴/slab、aspace、thread、ipc、syscall、微内核引导
+include/          公共内核头文件、架构头文件、微内核对象/能力/线程接口
 include/platform/ 树莓派 3 内存与外设地址定义
+user/             EL0 用户镜像、用户链接脚本与嵌入式镜像生成模板
 cmake/            裸机 AArch64 CMake 工具链
 scripts/          构建、QEMU 启动与启动冒烟测试
 .devcontainer/    可复现的 Ubuntu 24.04 构建容器
 ```
 
-### 启动链路
+## 启动链路
 
-1. `_start` 从 QEMU 加载地址 `0x80000` 进入，从 EL3/EL2 降入 EL1，并为每个 CPU 建立独立的 EL1 栈。
-2. CPU0 清零 BSS，安装异常向量表，配置 4 KiB 粒度页表：
-   - TTBR0：低地址恒等映射（内核当前执行地址）；
-   - TTBR1：`0xffff800000000000` 起的 1 GiB 线性直映射。
-3. 打开 MMU 后进入 C 内核：初始化 PL011 串口、伙伴系统、slab 分配器、通用定时器，并通过 ELF 直接启动或固件 spin table 唤醒另外三个核。
-4. CPU0 运行内存自检并开启 IRQ，通用定时器每 10 ms 触发一次中断；随后进入空闲循环并周期性打印心跳。
+1. 低地址 `_start` 在 EL1 选择独立的低地址引导栈，CPU0 建立低地址恒等表、内核高半区表和本地 IRQ 外设映射。
+2. CPU0 打开 MMU 后跳转到高半区 `kernel_entry_high`，清零高半区 BSS 并进入 C 内核；低地址引导代码与引导页表留在 `.boot.*` 段。
+3. 高半区内核初始化 PL011、伙伴系统、slab、通用定时器和从核。原始 `kernel8.img` 通过固件 spin table 进入低地址引导路径，ELF 路径则由 QEMU 直接启动四核。
+4. 启动自检通过后，`kernel/microkernel.c` 建立 endpoint、两个用户地址空间和两个 EL0 线程，写入本地能力槽，随后从 `ret_to_user` 进入 EL0。
+5. 两个用户任务通过 `svc #0` 进入内核，完成同步 IPC 后退出；没有可运行线程时 CPU0 在微内核调度器内进入 WFI 空闲循环，定时器中断继续驱动心跳。
 
 ## 构建与运行
 
@@ -35,11 +54,11 @@ cd /mnt/e/Code/Armdax9OS
 docker build -f .devcontainer/Dockerfile -t armdax9os-kernel-dev:latest .
 ```
 
-在容器中编译和启动：
+在容器中干净编译并运行启动测试：
 
 ```bash
 docker run --rm -v "$PWD:/workspace" -w /workspace armdax9os-kernel-dev:latest \
-    bash -lc './scripts/build.sh && ./scripts/test-boot.sh'
+    bash -lc 'rm -rf build && ./scripts/build.sh && ./scripts/test-boot.sh'
 ```
 
 调试时可进入容器后单独运行：
@@ -48,7 +67,7 @@ docker run --rm -v "$PWD:/workspace" -w /workspace armdax9os-kernel-dev:latest \
 ./scripts/run-qemu.sh
 ```
 
-产物位于 `build/kernel8.elf`、`build/kernel8.img` 与 `build/kernel8.map`。`kernel8.elf` 与 `kernel8.img` 均已通过 QEMU `-kernel` 四核启动验证；`kernel8.img` 通过固件 spin table 唤醒从核。原始镜像格式下 QEMU 的启动参数为 `x0=0x100`（DTB），ELF 路径下为 `x0=0`。
+产物位于 `build/kernel8.elf`、`build/kernel8.img`、`build/user_init.elf`、`build/user_init.bin` 与 `build/kernel8.map`。`kernel8.elf` 与 `kernel8.img` 均通过 QEMU `-kernel` 四核启动验证；`kernel8.img` 通过固件 spin table 唤醒从核，用户态调度仍只在 CPU0 上进行。
 
 ## 验证标志
 
@@ -58,15 +77,19 @@ docker run --rm -v "$PWD:/workspace" -w /workspace armdax9os-kernel-dev:latest \
 smp: 4/4 CPUs online, mask=0xf
 [TEST] timer: PASS (...)
 KERNEL_SELF_TEST: PASS
-ArmDax9OS: entering idle loop
-KERNEL_ALIVE: ticks=...
+microkernel: entering EL0 scheduler
+[user] pinger online
+[user] ponger online
+USER_IPC_TEST: PASS (4 round trips)
+microkernel: no runnable threads, entering idle loop
+KERNEL_ALIVE ticks=...
 ```
 
-当前在 Ubuntu 24.04 开发容器（GCC 13.3、QEMU 8.2.2）中干净重编译无警告，`scripts/test-boot.sh` 输出 `BOOT_TEST: PASS`。启动自检覆盖：伙伴系统多阶分配与合并、10 种大小的 `kmalloc/kfree` 读写校验，以及通用定时器 IRQ 从 0 计数到 10 次。
+当前在 Ubuntu 24.04 开发容器（GCC 13.3、QEMU 8.2.2）中从干净目录编译；`scripts/test-boot.sh` 输出 `BOOT_TEST: PASS`。启动自检覆盖：伙伴系统多阶分配与合并、10 种大小的 `kmalloc/kfree` 读写校验、通用定时器 IRQ、四核上线，以及两个 EL0 任务之间的同步 IPC 和无效能力槽拒绝。
 
-## 后续方向
+## 下一步方向
 
-- 将恒等映射替换为高半区内核执行，并拆分用户页表；
-- 在内存分配器之上实现内核对象、线程与调度器；
-- 将 UART 中断、块设备和文件系统接入外设中断框架；
-- 在 QEMU 之外验证真实树莓派 3B 的固件启动路径。
+- 接上按需抢占调度与多核每 CPU runqueue/当前线程，补齐对象引用计数和任务/地址空间回收；
+- 增加能力空间构造/复制/撤销和线程创建/销毁等系统调用，让首用户态服务能够派生 worker；
+- 将 UART、块设备等从内核引导控制台迁出为用户态服务进程，通过 IPC 提供；
+- 完善用户态 fault 处理、等待队列超时与 IPC 取消，随后再引入 ELF 加载器和文件系统服务。
