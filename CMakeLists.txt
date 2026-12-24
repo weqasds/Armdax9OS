@@ -8,8 +8,10 @@ set(LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/arch/arm64/linker.ld")
 
 set(KERNEL_SOURCES
     arch/arm64/boot/start.S
+    arch/arm64/boot/entry.S
     arch/arm64/boot/vectors.S
-    arch/arm64/mm/boot_mmu.c
+    arch/arm64/boot/boot_mmu.c
+    arch/arm64/mm/mmu.c
     arch/arm64/mm/memcpy.S
     arch/arm64/mm/memset.S
     arch/arm64/mm/memmove.S
@@ -41,6 +43,7 @@ target_compile_options(kernel8 PRIVATE
     -fno-stack-protector
     -fno-pic
     -fno-pie
+    -fno-tree-loop-distribute-patterns
     -mgeneral-regs-only
     -march=armv8-a
     -mcmodel=small

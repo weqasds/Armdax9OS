@@ -2,22 +2,22 @@
 
 #include <common/types.h>
 
-static inline void isb(void)
+static inline __attribute__((always_inline)) void isb(void)
 {
     __asm__ volatile("isb" ::: "memory");
 }
 
-static inline void dsb_sy(void)
+static inline __attribute__((always_inline)) void dsb_sy(void)
 {
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
-static inline void dsb_ish(void)
+static inline __attribute__((always_inline)) void dsb_ish(void)
 {
     __asm__ volatile("dsb ish" ::: "memory");
 }
 
-static inline void dsb_ishst(void)
+static inline __attribute__((always_inline)) void dsb_ishst(void)
 {
     __asm__ volatile("dsb ishst" ::: "memory");
 }

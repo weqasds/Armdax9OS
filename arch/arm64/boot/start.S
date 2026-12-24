@@ -1,92 +1,90 @@
 #include <common/asm.h>
 #include <platform/raspi3.h>
 
-#define KERNEL_STACK_BYTES 0x4000
+#define BOOT_STACK_BYTES 0x2000
 
-.section .stacks, "aw", %nobits
-.balign 4096
-.global cpu_stacks
-cpu_stacks:
-    .space PLAT_CPU_NUM * KERNEL_STACK_BYTES
-
-.section .data
+/*
+ * Low-identity bootstrap data and stack. These sections are discarded from
+ * the runtime address space once every CPU has moved to the high-half kernel.
+ */
+.section .boot.data, "aw", %progbits
 .balign 8
-.global secondary_go
-secondary_go:
+.global boot_go_secondaries
+boot_go_secondaries:
     .word 0
     .word 0
 
-.section .text.boot, "ax"
+.section .boot.bss, "aw", %nobits
+.balign 16
+.global boot_cpu_stacks
+boot_cpu_stacks:
+    .space PLAT_CPU_NUM * BOOT_STACK_BYTES
+
+.section .boot.text, "ax"
 
 ASM_FUNC_BEGIN(_start)
     msr daifset, #0xf
 
-    /* Preserve the boot argument supplied by the loader. */
+    /* Keep the loader-provided DTB/boot argument across the EL drop. */
     mov x20, x0
 
     mrs x19, mpidr_el1
     and x19, x19, #0xff
     cmp x19, #PLAT_CPU_NUM
-    b.hs .Lpark
+    b.hs .Lboot_park
 
-    /* switch_to_el1 does not touch the stack and preserves x19/x20/x30. */
     bl switch_to_el1
 
     /*
-     * EL1 has its own banked SP_EL1; the stack installed before an EL3/EL2
-     * eret is not visible once PSTATE.SP selects SP_EL1.
+     * EL1 has a banked SP_EL1. Install the low bootstrap stack only after
+     * eret has selected EL1h, while the identity map is still the only map.
      */
-    ldr x1, =cpu_stacks
-    mov x2, #KERNEL_STACK_BYTES
+    ldr x1, =boot_cpu_stacks
+    mov x2, #BOOT_STACK_BYTES
     add x3, x19, #1
     madd x1, x3, x2, x1
     mov sp, x1
 
-    ldr x0, =exception_vectors
-    msr vbar_el1, x0
-    isb
+    cbnz x19, .Lboot_secondary
 
-    cbnz x19, .Lsecondary_wait
-
-    /* CPU0 clears BSS before releasing secondary cores. */
-    ldr x0, =__bss_start
-    ldr x1, =__bss_end
-.Lbss_loop:
-    cmp x0, x1
-    b.hs .Lbss_done
-    str xzr, [x0], #8
-    b .Lbss_loop
-.Lbss_done:
+    bl boot_mmu_build_tables
     dsb sy
-    isb
+    bl boot_mmu_enable_primary
 
-    msr tpidr_el1, x19
-    mov x0, x20
-    bl boot_main
-    b .Lpark
+    /* Publish the boot tables to CPUs held at the firmware spin table. */
+    ldr x0, =boot_go_secondaries
+    mov w1, #1
+    stlr w1, [x0]
+    dsb sy
+    sev
+    b .Lenter_high
 
-.Lsecondary_wait:
-    ldr x0, =secondary_go
-.Lsecondary_spin:
+.Lboot_secondary:
+    ldr x0, =boot_go_secondaries
+.Lboot_wait_tables:
     ldar w1, [x0]
-    cbnz w1, .Lsecondary_start
+    cbnz w1, .Lboot_enable_secondary
     wfe
-    b .Lsecondary_spin
+    b .Lboot_wait_tables
 
-.Lsecondary_start:
-    msr tpidr_el1, x19
-    mov x0, x19
-    bl secondary_start
+.Lboot_enable_secondary:
+    bl boot_mmu_enable_secondary
 
-.Lpark:
+.Lenter_high:
+    /* x19 (CPU id) and x20 (boot argument) survive the address-space switch. */
+    ldr x0, =kernel_entry_high
+    br x0
+
+.Lboot_park:
     msr daifset, #0xf
-.Lpark_loop:
+.Lboot_park_loop:
     wfi
-    b .Lpark_loop
+    b .Lboot_park_loop
 ASM_FUNC_END(_start)
 
 /*
- * Drop from EL3/EL2 to EL1h. The caller's stack, x19, x20 and x30 survive.
+ * Drop from EL3/EL2 to EL1h. This routine does not touch memory or the stack
+ * and preserves x19/x20/x30.
  */
 ASM_FUNC_BEGIN(switch_to_el1)
     mrs x9, CurrentEL
@@ -102,7 +100,6 @@ ASM_FUNC_BEGIN(switch_to_el1)
     ret
 
 .Lfrom_el3:
-    /* NS=1, HCE=1, RW=1: enter non-secure AArch64 EL2/EL1. */
     mov x9, #(1 << 0)
     orr x9, x9, #(1 << 8)
     orr x9, x9, #(1 << 10)
@@ -113,7 +110,6 @@ ASM_FUNC_BEGIN(switch_to_el1)
     mov x9, #0x3c5
     msr spsr_el3, x9
 
-    /* EL2 state can be programmed from EL3 before dropping to EL1. */
     mrs x9, cnthctl_el2
     orr x9, x9, #3
     msr cnthctl_el2, x9

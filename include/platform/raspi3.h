@@ -31,3 +31,6 @@
 #define RASPI3_SPIN_TABLE_CPU1 0xe0UL
 #define RASPI3_SPIN_TABLE_CPU2 0xe8UL
 #define RASPI3_SPIN_TABLE_CPU3 0xf0UL
+
+/* Physical load/entry address of the raw kernel image. */
+#define KERNEL_BOOT_ENTRY_PHYS 0x80000UL

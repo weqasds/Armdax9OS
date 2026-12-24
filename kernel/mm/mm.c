@@ -13,7 +13,7 @@ struct phys_mem_pool global_mem_pool;
 
 void mm_init(void)
 {
-    paddr_t free_start = ROUND_UP((paddr_t)__image_end, PAGE_SIZE);
+    paddr_t free_start = ROUND_UP(virt_to_phys(__image_end), PAGE_SIZE);
     paddr_t usable_end = RASPI3_USABLE_RAM_END;
     u64 available;
     u64 max_pages;

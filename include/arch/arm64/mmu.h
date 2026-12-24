@@ -3,8 +3,8 @@
 #include <common/types.h>
 
 /*
- * The kernel runs on its low identity mapping during bring-up. The high half
- * is a direct map of the first 1 GiB of physical memory.
+ * Runtime kernel code/data lives at KBASE + physical offset. The high half is
+ * also the direct map of the first 1 GiB of physical memory.
  */
 #define KBASE 0xffff800000000000ULL
 #define DIRECT_MAP_SIZE 0x40000000ULL
@@ -15,8 +15,6 @@
 #define PMD_SHIFT 21
 #define PMD_SIZE (1UL << PMD_SHIFT)
 
-void boot_mmu_init(void);
-void boot_mmu_activate_secondary(void);
 void boot_mmu_print_info(void);
 
 static inline void *phys_to_virt(paddr_t pa)
